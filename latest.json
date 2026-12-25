@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "3.1.3",
+    "version": "3.1.4",
     "min_php": "8.1.34",
-    "size": 82487,
-    "sha256": "61baa4905c1444ea70a54fea036a3bf1c87e8686a96b57584dc28ff42c5f025d",
+    "size": 83271,
+    "sha256": "64dbb214a7a78930b8c6623d7ade6a8e78086468fa349a96b1e41267bf3cf10c",
     "notes": {
-        "zh": "Webhook 支持直接填写域名，自动补全 HTTPS，保存失败保留地址并提示原因。",
-        "ja": "Webhook のドメイン入力と HTTPS 自動補完に対応。保存エラー時に入力を保持します。",
-        "en": "Accept webhook domains and preserve input on validation errors."
+        "zh": "支持在 Sakura 等虚拟主机的网站目录外自动保存 Webhook 密钥，改善权限错误提示。",
+        "ja": "さくら等で公開領域外に Webhook 鍵を自動保存します。",
+        "en": "Resolve private Webhook key storage for shared hosting and cron."
     }
 }
