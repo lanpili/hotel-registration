@@ -74,8 +74,9 @@ cert=(x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(
 pathlib.Path('cert.pem').write_bytes(cert.public_bytes(serialization.Encoding.PEM))
 pathlib.Path('key.pem').write_bytes(key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
 secret=b'1'*64
-os.environ['ARASHI_SECRET_DIR']=os.getcwd()
-pathlib.Path('arashi.key').write_bytes(secret)
+secret_tmp=tempfile.TemporaryDirectory()
+os.environ['ARASHI_SECRET_DIR']=secret_tmp.name
+(pathlib.Path(secret_tmp.name)/'arashi.key').write_bytes(secret)
 seen={}
 def verify(t,b,s):
     return abs(time.time()-int(t))<300 and hmac.compare_digest(s,'sha256='+hmac.new(secret,t.encode()+b'.'+b,hashlib.sha256).hexdigest())

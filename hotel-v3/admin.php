@@ -134,7 +134,18 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 $ids=array_values(array_unique(array_map('intval',$_POST['hotel_ids']??[])));$known=array_map('intval',array_column(hotels(),'id'));$ids=array_values(array_intersect($ids,$known));if(!$ids||empty($_POST['read_names']))throw new RuntimeException(t('请选择酒店。'));
                 $plain=rtrim(strtr(base64_encode(random_bytes(36)),'+/','-_'),'=');query('INSERT INTO integration_tokens(read_names,token_hash,hotel_ids,created_at) VALUES(1,:hash,:hotels,:created)',['hash'=>hash('sha256',$plain),'hotels'=>json_encode($ids),'created'=>date('c')]);$newToken=$plain;$view='integration';
             }elseif($action==='integration_secret'){
-                $secret=bin2hex(random_bytes(32));integration_save_secret($secret);$newSecret=$secret;$view='integration';
+                $view='integration';
+                $secret=bin2hex(random_bytes(32));
+                try{integration_save_secret($secret);}
+                catch(RuntimeException $err){
+                    if($err->getMessage()==='secret_write')throw new RuntimeException($lang==='ja'
+                        ?'非公開フォルダーに書き込めません。PHP の書き込み権限と open_basedir を確認してください。'
+                        :'无法写入网站外的密钥目录，请检查 PHP 写入权限和 open_basedir 限制。');
+                    throw new RuntimeException($lang==='ja'
+                        ?'Web 公開領域外に専用フォルダーを作成し、Web PHP と CRON の ARASHI_SECRET_DIR に同じ絶対パスを指定してください。'
+                        :'无法确定安全目录。请在网站根目录外创建专用目录，并为 Web PHP 和 CRON 设置相同的 ARASHI_SECRET_DIR 绝对路径。');
+                }
+                $newSecret=$secret;
             }elseif($action==='integration_revoke'){
                 query('UPDATE integration_tokens SET revoked_at=:now WHERE id=:id AND revoked_at IS NULL',['now'=>date('c'),'id'=>(int)($_POST['token_id']??0)]);$view='integration';
             }elseif($action==='integration_test'){integration_queue('webhook.test',0,[]);$view='integration';

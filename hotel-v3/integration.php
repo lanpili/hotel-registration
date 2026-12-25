@@ -1,18 +1,49 @@
 <?php
 function integration_enabled(string $key): bool {return setting('integration_'.$key)==='1';}
 
-function integration_save_secret(string $secret): void {
-    $dir=realpath(getenv('ARASHI_SECRET_DIR')?:'/nonexistent');
+// Use the same physical site path in HTTP and cron, even for a subdomain.
+function integration_secret_dir(bool $create=false):string {
+    $configured=getenv('ARASHI_SECRET_DIR');
+    $public=null;
+    for($path=__DIR__;dirname($path)!==$path;$path=dirname($path)){
+        if(in_array(strtolower(basename($path)),['www','public_html','htdocs','httpdocs'],true))$public=$path;
+    }
     $root=realpath(($_SERVER['DOCUMENT_ROOT']??'')?:__DIR__);
-    if(!$dir||!$root||str_starts_with(strtolower($dir.DIRECTORY_SEPARATOR),strtolower($root.DIRECTORY_SEPARATOR)))
-        throw new RuntimeException('ARASHI_SECRET_DIR');
-    $tmp=tempnam($dir,'key');
-    if(!$tmp||dirname($tmp)!==$dir||!chmod($tmp,0600)||file_put_contents($tmp,$secret)!==64||!rename($tmp,$dir.'/arashi.key'))
+    if(!$root||(!$configured&&!$public))throw new RuntimeException('secret_dir');
+    $candidate=$configured?:dirname($public).'/.arashi-'.substr(hash('sha256',__DIR__),0,20);
+    if(!str_starts_with($candidate,DIRECTORY_SEPARATOR)&&!preg_match('~^[A-Za-z]:[\\\\/]~',$candidate))
+        throw new RuntimeException('secret_dir');
+    $outside=static function(string $dir)use($root,$public):void {
+        foreach(array_filter([$root,$public,__DIR__]) as $base){
+            if(str_starts_with(strtolower($dir.DIRECTORY_SEPARATOR),strtolower($base.DIRECTORY_SEPARATOR)))
+                throw new RuntimeException('secret_dir');
+        }
+    };
+    $outside($candidate);
+    if(!$configured&&$create&&!is_dir($candidate)&&!@mkdir($candidate,0700)&&!is_dir($candidate))
         throw new RuntimeException('secret_write');
+    $dir=@realpath($candidate);
+    if(!$dir||!is_dir($dir)||is_link($candidate))throw new RuntimeException('secret_dir');
+    $outside($dir);
+    if(!$configured&&DIRECTORY_SEPARATOR==='/'&&(@fileperms($dir)&0077)!==0)
+        throw new RuntimeException('secret_write');
+    return $dir;
+}
+function integration_save_secret(string $secret): void {
+    $dir=integration_secret_dir(true);
+    $tmp=@tempnam($dir,'key');
+    if(!$tmp)throw new RuntimeException('secret_write');
+    try{
+        if(dirname($tmp)!==$dir||!@chmod($tmp,0600)||@file_put_contents($tmp,$secret)!==64||!@rename($tmp,$dir.'/arashi.key'))
+            throw new RuntimeException('secret_write');
+    }finally{
+        if(is_file($tmp))@unlink($tmp);
+    }
 }
 function integration_secret(): string {
-    $dir=getenv('ARASHI_SECRET_DIR');
-    $s=$dir?@file_get_contents($dir.'/arashi.key'):'';
+    try{$file=integration_secret_dir().'/arashi.key';}
+    catch(RuntimeException){return '';}
+    $s=is_link($file)?false:@file_get_contents($file);
     return is_string($s)&&preg_match('/^[a-f0-9]{64}$/D',$s)?$s:'';
 }
 function integration_endpoint(string $input):array {

@@ -1,0 +1,1 @@
+{"zh":"支持在 Sakura 等虚拟主机的网站目录外自动保存 Webhook 密钥，改善权限错误提示。","ja":"さくら等で公開領域外に Webhook 鍵を自動保存します。","en":"Resolve private Webhook key storage for shared hosting and cron."}
