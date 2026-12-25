@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "3.1.5",
+    "version": "3.1.6",
     "min_php": "8.1.34",
-    "size": 83606,
-    "sha256": "263db2a683c9a2f4e870b3372ed5f6201189cfe601e9714df2adbe43ee30440a",
+    "size": 87116,
+    "sha256": "4b3900cf4fd8a91c0e7a37bbd69e45270cbc1be1c23449f65f0638ea739524ab",
     "notes": {
-        "zh": "已撤销的 Token 可确认删除，同时清除对应限流记录。",
-        "ja": "取り消し済みの Token と対応するレート制限記録を削除できます。",
-        "en": "Allow deletion of revoked tokens and their rate counters."
+        "zh": "测试和手动重发立即投递并显示结果。新增登记响应后异步发送、Cron 自检与运行状态。",
+        "ja": "接続テストと再送を即時実行。登録後の非同期送信と CRON 診断に対応。",
+        "en": "Immediate webhook test and retry, post-response delivery and CLI diagnostics."
     }
 }
