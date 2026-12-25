@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "3.1.4",
+    "version": "3.1.5",
     "min_php": "8.1.34",
-    "size": 83271,
-    "sha256": "64dbb214a7a78930b8c6623d7ade6a8e78086468fa349a96b1e41267bf3cf10c",
+    "size": 83606,
+    "sha256": "263db2a683c9a2f4e870b3372ed5f6201189cfe601e9714df2adbe43ee30440a",
     "notes": {
-        "zh": "支持在 Sakura 等虚拟主机的网站目录外自动保存 Webhook 密钥，改善权限错误提示。",
-        "ja": "さくら等で公開領域外に Webhook 鍵を自動保存します。",
-        "en": "Resolve private Webhook key storage for shared hosting and cron."
+        "zh": "已撤销的 Token 可确认删除，同时清除对应限流记录。",
+        "ja": "取り消し済みの Token と対応するレート制限記録を削除できます。",
+        "en": "Allow deletion of revoked tokens and their rate counters."
     }
 }
