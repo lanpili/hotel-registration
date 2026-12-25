@@ -68,8 +68,8 @@ function integration_target(string $url): array {
     }
     return [$host,$ips[0],$port];
 }
-function integration_queue(string $type,int $id,array $data): void {
-    if(!integration_enabled('webhook'))return;
+function integration_queue(string $type,int $id,array $data): ?string {
+    if(!integration_enabled('webhook'))return null;
     $hex=bin2hex(random_bytes(16));
     $hex[12]='4';$hex[16]='89ab'[random_int(0,3)];
     $event=vsprintf('%s%s-%s-%s-%s-%s%s%s',str_split($hex,4));
@@ -78,8 +78,9 @@ function integration_queue(string $type,int $id,array $data): void {
     $revision=$data['revision']??0;
     query('INSERT INTO integration_outbox(event_id,event_type,booking_id,revision,payload,created_at,available_at)
         VALUES(:event,:type,:id,:revision,:payload,:now,:now)',compact('event','type','id','revision','payload','now'));
+    return $event;
 }
-function integration_emit(string $type,int $id,?array $unused=null):void {
+function integration_emit(string $type,int $id,?array $unused=null):?string {
     $b=rows('SELECT hotel_id,reference,arrival,departure,deleted_at FROM bookings WHERE id=:id',compact('id'))[0];
     $last=rows('SELECT * FROM integration_changes WHERE booking_id=:id ORDER BY revision DESC LIMIT 1',compact('id'))[0]??null;
     $rev=($last['revision']??0)+1;
@@ -93,7 +94,7 @@ function integration_emit(string $type,int $id,?array $unused=null):void {
         VALUES(:id,:ref,:rev,:hotel_id,:check_in,:check_out,:stamp,:deleted,:oh,:oi,:oo)',
         $loc+['id'=>$id,'ref'=>$b['reference'],'rev'=>$rev,'stamp'=>date('c'),'deleted'=>$b['deleted_at'],
         'oh'=>$old['hotel_id']??null,'oi'=>$old['check_in']??null,'oo'=>$old['check_out']??null]);
-    integration_queue($type,$id,$data);
+    return integration_queue($type,$id,$data);
 }
 function integration_names(int $id):array {
     return array_values(array_filter(array_column(rows('SELECT name FROM guests WHERE booking_id=:id ORDER BY id',compact('id')),'name'),fn($v)=>trim($v)!==''));

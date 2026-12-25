@@ -1,0 +1,1 @@
+{"zh":"测试和手动重发立即投递并显示结果。新增登记响应后异步发送、Cron 自检与运行状态。","ja":"接続テストと再送を即時実行。登録後の非同期送信と CRON 診断に対応。","en":"Immediate webhook test and retry, post-response delivery and CLI diagnostics."}

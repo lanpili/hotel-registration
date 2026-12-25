@@ -6,6 +6,7 @@ require __DIR__.'/auto_backup.php';
 require_once __DIR__.'/updater.php';
 require_once __DIR__.'/update_feed.php';
 require_once __DIR__.'/integration.php';
+require_once __DIR__.'/delivery.php';
 header('Cache-Control: no-store');
 $message='';$error=false;
 $view=is_string($_GET['view']??null)?$_GET['view']:'records';
@@ -160,9 +161,12 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     $db->exec('COMMIT');
                 }catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}
                 $message=$lang==='ja'?'Token を削除しました。':'Token 已删除。';
-            }elseif($action==='integration_test'){integration_queue('webhook.test',0,[]);$view='integration';
-            }elseif($action==='integration_retry'){
-                query("UPDATE integration_outbox SET attempts=0,available_at=:now,locked_at=NULL,last_error='' WHERE id=:id AND delivered_at IS NULL AND locked_at IS NULL",['now'=>date(DateTimeInterface::RFC3339),'id'=>(int)($_POST['event_row_id']??0)]);$view='integration';
+            }elseif(in_array($action,['integration_test','integration_retry'],true)){
+                $view='integration';
+                $rowId=(int)($_POST['event_row_id']??0);
+                [$status,$result]=delivery_once($action==='integration_test'?'test':'retry',$rowId);
+                $error=$result!=='';
+                $message=delivery_message($status,$result);
             }elseif($action==='backup_settings'){
                 $schedule=input($_POST,'schedule',10);$retention=input($_POST,'retention',2);
                 if(!in_array($schedule,['off','daily','weekly','monthly'],true)||!ctype_digit($retention)||(int)$retention<1||(int)$retention>60)throw new RuntimeException(t('输入内容过长或格式错误。'));
@@ -359,6 +363,20 @@ if(!$authorized): ?>
 <?php endforeach; ?>
 </section>
 <section class="card integration"><h3><?= $lang==='ja'?'配信状況':'投递状态' ?></h3>
+<?php
+$cronState=rows("SELECT value FROM integration_settings WHERE key='cron_status'")[0]['value']??($lang==='ja'?'実行記録なし':'暂无运行记录');
+$workerPath=__DIR__.'/integration_worker.php';
+$dispatchMode=match(true){
+    function_exists('fastcgi_finish_request')=>'FastCGI',
+    function_exists('litespeed_finish_request')=>'LiteSpeed',
+    DIRECTORY_SEPARATOR==='/'&&function_exists('exec')&&@is_executable('/usr/local/bin/php')=>'CLI + Cron',
+    default=>'Cron'
+};
+?>
+<p><?= $lang==='ja'?'直近の CLI 定期実行':'最近一次 CLI 队列运行' ?> · <?= e($cronState) ?></p>
+<p><?= $lang==='ja'?'登録後の送信方式':'提交后的投递方式' ?> · <?= e($dispatchMode) ?></p>
+<p class="help"><?= $lang==='ja'?'CRON コマンド（1分ごと）':'Cron 命令（建议每分钟）' ?></p>
+<code>/usr/local/bin/php <?= e("'".str_replace("'", "'\\''", $workerPath)."'") ?></code>
 <?php $stats=rows('SELECT max(delivered_at) ok,max(failed_at) bad,count(case when delivered_at is null then 1 end) pending FROM integration_outbox')[0]; ?>
 <div class="integration-stats">
 <?php foreach(['ok'=>['最近成功','最終成功'],'bad'=>['最近失败','最終失敗'],'pending'=>['积压','未配信']] as $key=>$labels): ?>

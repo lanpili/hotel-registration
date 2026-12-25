@@ -91,12 +91,13 @@ class Receiver(http.server.BaseHTTPRequestHandler):
         assert set(event['data'])<=set('registration_id revision hotel_id check_in check_out guest_count previous'.split())
         assert b'Example' not in b and b'PRIVATE' not in b
         assert seen.setdefault(event['event_id'],b)==b
-        self.send_response(204);self.end_headers()
+        self.send_response(getattr(self.server,'reply',204));self.end_headers()
+        self.wfile.write(b'PRIVATE response')
 server=http.server.HTTPServer(('127.0.0.1',0),Receiver)
 ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain('cert.pem','key.pem')
 server.socket=ctx.wrap_socket(server.socket,server_side=True)
 port=server.server_port
-w=pathlib.Path('integration_worker.php')
+w=pathlib.Path('delivery.php' if pathlib.Path('delivery.php').exists() else 'integration_worker.php')
 w.write_text(w.read_text(encoding='utf8').replace('integration_target($url)',f"['receiver.test','127.0.0.1',{port}]"),encoding='utf8')
 db(f"""query("INSERT INTO settings VALUES('integration_webhook_url','https://receiver.test:{port}/events')");""")
 def work(_):php("require 'integration_worker.php';")
@@ -106,16 +107,51 @@ assert len(seen)==9,len(seen)
 assert api(q)['total']==2
 assert api('registration_id='+b)['data'][0]['guest_count']==1
 assert api('registration_id='+json.loads(next(iter(seen.values())))['data']['registration_id'])['total']==1
-db("""$db->exec("UPDATE integration_outbox SET delivered_at=NULL WHERE id=1");""")
+db("""$db->exec("UPDATE integration_outbox SET delivered_at=NULL,available_at='' WHERE id=1");""")
 work(0);assert len(seen)==9
+assert db("echo $db->querySingle('SELECT attempts FROM integration_outbox WHERE id=1');")=='2'
 server.shutdown();server.server_close()
 db("integration_queue('webhook.test',0,[]);")
-work(0)
+offline=subprocess.run(['php','integration_worker.php'],capture_output=True,text=True)
+assert offline.returncode==1 and offline.stderr.strip() in ('connect_failed','timeout'),offline.stderr
 assert db("echo $db->querySingle('SELECT attempts FROM integration_outbox ORDER BY id DESC LIMIT 1');")=='1'
 server=http.server.HTTPServer(('127.0.0.1',port),Receiver);server.socket=ctx.wrap_socket(server.socket,server_side=True)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 db("""$db->exec("UPDATE integration_outbox SET available_at='' WHERE delivered_at IS NULL");""")
 work(0);assert len(seen)==10
+php("""session_id('deliverytest');require 'app.php';$db->exec("INSERT INTO admins VALUES(1,'demo','sample')");
+    $_SESSION=['admin_id'=>1,'auth_stamp'=>'sample','csrf'=>'demo'];""")
+def admin(action,row=0):
+    page=php("""session_id('deliverytest');$_SERVER['HTTPS']='on';$_SERVER['REQUEST_METHOD']='POST';
+    $_GET=['view'=>'integration'];$_POST=['action'=>'"""+action+"""','event_row_id'=>'"""+str(row)+"""','csrf'=>'demo'];require 'admin.php';""")
+    assert 'PRIVATE response' not in page and secret.decode() not in page
+    return page
+db("integration_queue('webhook.test',0,[]);")
+before=subprocess.run(['php','integration_worker.php','--check'],capture_output=True,text=True,check=True)
+assert 'config_ok' in before.stdout and 'pending=1' in before.stdout and len(seen)==10
+page=admin('integration_test')
+assert 'HTTP 204' in page and len(seen)==11
+assert 'integration_worker.php' in page
+assert 'sent=1' in page,db("echo $db->querySingle('SELECT value FROM integration_settings LIMIT 1');")
+assert db("echo $db->querySingle('SELECT attempts FROM integration_outbox WHERE id=11');")=='0'
+server.reply=503
+assert 'HTTP 503' in admin('integration_test')
+assert len(seen)==12
+server.reply=204
+assert 'HTTP 204' in admin('integration_retry',13) and len(seen)==12
+assert db("echo $db->querySingle('SELECT attempts FROM integration_outbox WHERE id=13');")=='2'
+assert 'HTTP 204' not in admin('integration_retry',13)
+# Model the FPM response boundary in the temporary CLI copy.
+submission=pathlib.Path('submit.php')
+submission.write_text(submission.read_text(encoding='utf8').replace('<?php',"""<?php
+function fastcgi_finish_request(){file_put_contents('finished','yes');return true;}
+""",1),encoding='utf8')
+new_id=submit(['Example New'])
+assert pathlib.Path('finished').exists() and len(seen)==13
+assert json.loads(list(seen.values())[-1])['data']['registration_id']==new_id
+assert db("echo $db->querySingle('SELECT attempts FROM integration_outbox WHERE id=11');")=='0'
+work(0);assert len(seen)==14
+print('Admin test 204/503, targeted retry, post-commit delivery and cron recovery OK')
 server.shutdown();server.server_close()
 db("""$db->exec("UPDATE integration_rate SET hits=120,expires_at=2147483647");""")
 api(q,err='rate_limited')

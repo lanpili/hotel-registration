@@ -43,6 +43,7 @@ class IntegrationContractTests(unittest.TestCase):
     def test_outbox_dispatch_is_cli_and_https_only(self):
         source = (ROOT / "integration_worker.php").read_text(encoding="utf-8")
         self.assertIn("PHP_SAPI!=='cli'", source)
+        source = (ROOT / "delivery.php").read_text(encoding="utf-8")
         self.assertIn("CURLOPT_RESOLVE", source)
         self.assertIn("CURLOPT_FOLLOWLOCATION", source)
 

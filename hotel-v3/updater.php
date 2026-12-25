@@ -60,7 +60,7 @@ function stage_update_zip(string $archive,?array $expectedRelease=null): array {
         if($expectedRelease!==null&&($manifest['version']!==$expectedRelease['version']||$manifest['min_php']!==$expectedRelease['min_php']))throw invalid_update();
         if(version_compare(PHP_VERSION,$manifest['min_php'],'<'))throw new RuntimeException(t('服务器PHP版本不满足更新要求。').' (PHP '.PHP_VERSION.' < '.$manifest['min_php'].')');
         if(version_compare($manifest['version'],APP_VERSION,'<'))throw new RuntimeException(t('不能安装更旧的版本。'));
-        foreach(['app.php','admin.php','index.php','submit.php','version.php','schema_migrations.php','registration_tokens.php','updater.php','integration.php','integration_worker.php','api/v1/registrations.php','api/v1/.htaccess'] as $required)if(!isset($manifest['files'][$required]))throw new RuntimeException(t('更新包缺少必要文件。'));
+        foreach(['app.php','admin.php','index.php','submit.php','version.php','schema_migrations.php','registration_tokens.php','updater.php','integration.php','integration_worker.php','delivery.php','api/v1/registrations.php','api/v1/.htaccess'] as $required)if(!isset($manifest['files'][$required]))throw new RuntimeException(t('更新包缺少必要文件。'));
         $expected=['manifest.json'=>true];$total=0;
         foreach($manifest['files'] as $path=>$info){
             if(!is_string($path)||!update_allowed_path($path)||!is_array($info)||!is_int($info['size']??null)||$info['size']<1||$info['size']>5*1024*1024||!is_string($info['sha256']??null)||!preg_match('/\A[a-f0-9]{64}\z/',$info['sha256']))throw invalid_update();

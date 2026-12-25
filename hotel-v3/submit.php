@@ -54,7 +54,7 @@ try {
     query('INSERT INTO bookings(reference,arrival,departure,remarks,created_at,guest_count,request_key,hotel_id) VALUES(:reference,:arrival,:departure,:remarks,:created,:count,:key,:hotel)', ['reference'=>$reference,'arrival'=>$arrival,'departure'=>$departure,'remarks'=>$remarks,'created'=>$submittedAt->format('c'),'count'=>$guestCount,'key'=>$requestKey,'hotel'=>(int)$hotel['id']]);
     $bookingId=$db->lastInsertRowID();
     foreach($valid as $index=>$guest)store_uploads($uploads[$index],save_roster_guest($bookingId,$guest),$saved,(int)$hotel['id']);
-    integration_emit('registration.created',(int)$bookingId);
+    $event=integration_emit('registration.created',(int)$bookingId);
     $db->exec('COMMIT');$transaction=false;
     echo json_encode(['ok'=>true,'reference'=>$reference]);
 }catch(Throwable $error){
@@ -64,4 +64,10 @@ try {
     $message=$error instanceof RuntimeException?$error->getMessage():t('保存失败，请稍后重试。');
     error_log('Hotel registration failure ['.$failureCode.']; exception='.get_class($error));
     echo json_encode(['ok'=>false,'error'=>$message],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+}
+
+// Never let dispatch errors enter the rollback/upload cleanup path.
+if(isset($event)&&!$transaction&&http_response_code()<400){
+    require_once __DIR__.'/delivery.php';
+    delivery_after_response($event);
 }

@@ -1,4 +1,4 @@
-# 登记对接 v3.1.0
+# 登记对接 v3.1.6
 
 ## 升级和回退
 
@@ -8,9 +8,21 @@
 
 v3.1.4 在 www、public_html、htdocs、httpdocs 的同级按安装路径自动创建 .arashi- 开头的私有目录，首次生成时创建。迁移或改路径时请安全转移密钥。显式配置优先。其他布局请将 ARASHI_SECRET_DIR 在 Web PHP 和 CLI 同时指向 Web 根之外的同一绝对目录，仅运行账户可读写，权限 0700。后台外部系统对接生成独立 Secret，保存 HTTPS 公网域名和路径，单填域名自动补全 HTTPS 根路径，默认 443，可指定端口，只连接公网 IPv4，拒绝 IP 字面量、查询参数和重定向。开启 Webhook 后发送 webhook.test。开启 API，勾选姓名权限及房源生成 Token，轮换时创建新 Token 切换后撤销旧 Token。禁止代理或调试日志记录凭据、正文及查询串。
 
-    * * * * * /usr/local/bin/php /home/ACCOUNT/www/arashi/integration_worker.php
+## Webhook 投递和 Sakura CRON
 
-Sakura CRON 按分钟执行，空队列正常等待最多约一分钟加网络耗时，每轮最多 20 条，积压可能更久。常驻调度可每秒调用同一命令。仅提交后可见，关闭期间的新变更仅供补查。仅 2xx 成功，失败后等待 1、5、15、30、60 分钟，之后后台手动重发。租约 90 秒。启用前核对已有积压的接收方。
+v3.1.6 沿用 schema 2。升级不会重置地址、密钥、Token 或队列。后台「测试连接」对已保存的地址立即 POST 一次 webhook.test。手动重发立即尝试指定队列项，保持原事件 ID 和正文。两者都不等待 Cron。仅 2xx 表示接收端已接受。无响应时显示脱敏故障码，不显示响应正文。失败事件继续按队列策略重试。
+
+登记提交与事件同事务落库。FastCGI 或 LiteSpeed 支持结束响应时，在返回登记成功后投递一次。其余 Unix CGI 环境若允许 exec，尝试启动独立 PHP CLI 处理该事件。没有这些能力或启动失败时由定时任务接管。后台编辑、删除、恢复也由定时任务补发。诊断页面显示可用方式，实际时延取决于主机调度和网络。
+
+在「外部系统对接 → 投递状态」复制本机生成的绝对路径。先在 SSH 运行带 --check 的命令检查 CLI 配置，该模式不发请求、不消费队列。config_ok 只表示启用状态、URL、密钥可读性和 cURL 可用。secret_unavailable 时核对 CLI 的目录、用户权限、open_basedir 及 ARASHI_SECRET_DIR，不要轮换密钥。
+
+    /usr/local/bin/php '/home/ACCOUNT/www/homepage/arashi/integration_worker.php' --check
+
+Sakura 控制面板命令栏填写实际部署路径，不带 --check，时间栏单独设置，建议每分钟一次。
+
+    /usr/local/bin/php '/home/ACCOUNT/www/homepage/arashi/integration_worker.php'
+
+首次运行会投递已有到期事件，包括之前的测试事件。每次最多 20 条。空闲情况下按分钟执行的等待最多约 60 秒加网络耗时。连接超时 2 秒，单次 cURL 上限 5 秒，DNS 解析另计。失败后等待 1、5、15、30、60 分钟，耗尽后手动重发开启新一轮。租约 90 秒。后台最近一次 CLI 队列运行显示东京时间和本轮结果，不能据此区分人工执行与定时执行。长期无记录请核对 Cron 路径、PHP CLI 版本和扩展。maintenance.php 只做备份。
 
 ## 只读查询
 
