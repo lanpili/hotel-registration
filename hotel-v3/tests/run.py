@@ -96,7 +96,7 @@ ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain('cert.pem','key.
 server.socket=ctx.wrap_socket(server.socket,server_side=True)
 port=server.server_port
 w=pathlib.Path('integration_worker.php')
-w.write_text(w.read_text(encoding='utf8').replace('integration_target($url)',"['receiver.test','127.0.0.1']").replace(':443:',f':{port}:'),encoding='utf8')
+w.write_text(w.read_text(encoding='utf8').replace('integration_target($url)',f"['receiver.test','127.0.0.1',{port}]"),encoding='utf8')
 db(f"""query("INSERT INTO settings VALUES('integration_webhook_url','https://receiver.test:{port}/events')");""")
 def work(_):php("require 'integration_worker.php';")
 threading.Thread(target=server.serve_forever,daemon=True).start()

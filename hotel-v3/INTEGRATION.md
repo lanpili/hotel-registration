@@ -6,7 +6,7 @@
 
 核对网站 ID 1 嵐ホテル鶯谷、2 嵐ホテル大塚。Hermes 对应 Hostex 12815184、12815185。网站以实际酒店表为准，未自动重编号。
 
-将 ARASHI_SECRET_DIR 在 Web PHP 和 CLI 同时指向 Web 根之外的同一绝对目录，仅运行账户可读写，权限 0700。后台外部系统对接生成独立 Secret，保存 HTTPS 公网域名和路径，仅支持标准 443 和 IPv4，拒绝 IP 字面量、查询参数和重定向。开启 Webhook 后发送 webhook.test。开启 API，勾选姓名权限及房源生成 Token，轮换时创建新 Token 切换后撤销旧 Token。禁止代理或调试日志记录凭据、正文及查询串。
+将 ARASHI_SECRET_DIR 在 Web PHP 和 CLI 同时指向 Web 根之外的同一绝对目录，仅运行账户可读写，权限 0700。后台外部系统对接生成独立 Secret，保存 HTTPS 公网域名和路径，单填域名自动补全 HTTPS 根路径，默认 443，可指定端口，只连接公网 IPv4，拒绝 IP 字面量、查询参数和重定向。开启 Webhook 后发送 webhook.test。开启 API，勾选姓名权限及房源生成 Token，轮换时创建新 Token 切换后撤销旧 Token。禁止代理或调试日志记录凭据、正文及查询串。
 
     * * * * * /usr/local/bin/php /home/ACCOUNT/www/arashi/integration_worker.php
 

@@ -4,7 +4,7 @@ require __DIR__.'/app.php';
 require __DIR__.'/integration.php';
 
 function deliver_event(array $item,string $url,string $secret):string {
-    [$host,$ip]=integration_target($url);
+    [$host,$ip,$port]=integration_target($url);
     $body=$item['payload'];
     $timestamp=time();
     $signature=hash_hmac('sha256',$timestamp.'.'.$body,$secret);
@@ -17,7 +17,7 @@ function deliver_event(array $item,string $url,string $secret):string {
         CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_PROXY=>'',CURLOPT_IPRESOLVE=>CURL_IPRESOLVE_V4,
         CURLOPT_CONNECTTIMEOUT=>2,CURLOPT_TIMEOUT=>5,CURLOPT_FOLLOWLOCATION=>false,
         CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
-        CURLOPT_RESOLVE=>[$host.':443:'.$ip],
+        CURLOPT_RESOLVE=>[$host.':'.$port.':'.$ip],
         CURLOPT_WRITEFUNCTION=>static fn($ch,$chunk)=>strlen($chunk)
     ]))return 'config_error';
     if(!curl_exec($ch)||curl_getinfo($ch,CURLINFO_PRIMARY_IP)!==$ip)return 'transport_error';

@@ -15,17 +15,27 @@ function integration_secret(): string {
     $s=$dir?@file_get_contents($dir.'/arashi.key'):'';
     return is_string($s)&&preg_match('/^[a-f0-9]{64}$/D',$s)?$s:'';
 }
+function integration_endpoint(string $input):array {
+    $url=trim($input);
+    if(!str_contains($url,'://'))$url='https://'.$url;
+    if(!preg_match('~\Ahttps://([a-z0-9.-]+\.[a-z]{2,63})(?::([1-9]\d{0,4}))?(/[a-z0-9/_.-]*)?\z~i',$url,$m)
+        ||!filter_var($m[1],FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME))throw new RuntimeException('invalid_target');
+    $host=strtolower($m[1]);
+    $port=(int)(($m[2]??'')?:443);
+    $path=$m[3]??'/';
+    if($port>65535||preg_match('~(?:^|/)\.{1,2}(?:/|$)~',$path))throw new RuntimeException('invalid_target');
+    return [$host,$port,'https://'.$host.($port===443?'':':'.$port).$path];
+}
 function integration_target(string $url): array {
-    if(!preg_match('~^https://([a-z0-9.-]+\.[a-z]{2,63})(/[a-zA-Z0-9/_-]+)$~D',$url,$m)
-       ||!filter_var($m[1],FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME))throw new RuntimeException('invalid_target');
-    $ips=gethostbynamel($m[1])?:[];
+    [$host,$port]=integration_endpoint($url);
+    $ips=gethostbynamel($host)?:[];
     if(!$ips)throw new RuntimeException('dns_failed');
     foreach($ips as $ip){
         if(!filter_var($ip,FILTER_VALIDATE_IP,FILTER_FLAG_IPV4|FILTER_FLAG_NO_PRIV_RANGE|FILTER_FLAG_NO_RES_RANGE)
            ||preg_match('/^(?:0\.|100\.(?:6[4-9]|[789]\d|1[01]\d|12[0-7])\.|192\.0\.|192\.88\.99\.|198\.(?:18|19|51)\.|203\.0\.113\.|(?:22[4-9]|23\d)\.|168\.63\.129\.16$)/',$ip))
             throw new RuntimeException('address_forbidden');
     }
-    return [$m[1],$ips[0]];
+    return [$host,$ips[0],$port];
 }
 function integration_queue(string $type,int $id,array $data): void {
     if(!integration_enabled('webhook'))return;

@@ -103,8 +103,25 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             }elseif($action==='integration_settings'){
                 $api=isset($_POST['api_enabled'])?'1':'0';$webhook=isset($_POST['webhook_enabled'])?'1':'0';
                 
-                $url=input($_POST,'webhook_url',2048);if($url!=='')integration_target($url);
-                if($webhook==='1'&&(!$url||!integration_secret()))throw new RuntimeException('webhook_config');
+                $draftUrl=$url=input($_POST,'webhook_url',2048);
+                try{
+                    if($url!==''){
+                        [,,$url]=integration_endpoint($url);
+                        if($webhook==='1')integration_target($url);
+                    }
+                    if($webhook==='1'&&!$url)throw new RuntimeException('missing_url');
+                    if($webhook==='1'&&!integration_secret())throw new RuntimeException('missing_secret');
+                }catch(RuntimeException $err){
+                    $messages=[
+                        'invalid_target'=>['请输入公网域名或 HTTPS 地址，不含账号、查询参数或 # 片段。','公開ドメインまたは HTTPS URL を入力してください。認証情報、クエリ、フラグメントは使用できません。'],
+                        'missing_url'=>['请填写接收地址。','送信先を入力してください。'],
+                        'missing_secret'=>['请先取消勾选 Webhook 保存地址，再生成 Webhook Secret。','Webhook を無効にして保存し、Secret を生成してください。'],
+                        'dns_failed'=>['无法解析公网 IPv4 地址，请检查域名或 DNS 设置。','公開 IPv4 アドレスを解決できません。DNS を確認してください。'],
+                        'address_forbidden'=>['接收地址必须指向公网服务器。','公開サーバーを指定してください。']
+                    ];
+                    throw new RuntimeException($messages[$err->getMessage()][$lang==='ja'?1:0]??'Webhook URL');
+                }
+                $draftUrl=$url;
                 $db->exec('BEGIN IMMEDIATE');
                 try{
                     put_setting('integration_webhook_url',$url);
@@ -297,7 +314,7 @@ if(!$authorized): ?>
 <section class="card integration"><h2><?= e(t('外部系统对接')) ?></h2><p class="help"><?= e(t('GET API 仅返回记录事实；新安装保持关闭。测试事件只有管理员主动触发时才会投递。')) ?></p>
 <?php if(isset($newToken)): ?><div class="notice">API Token（<?= e(t('仅显示一次')) ?>）：<code><?= e($newToken) ?></code></div><?php unset($newToken);endif; ?>
 <?php if(isset($newSecret)): ?><div class="notice">Webhook Secret（<?= e(t('仅显示一次')) ?>）：<code><?= e($newSecret) ?></code></div><?php unset($newSecret);endif; ?>
-<form class="integration-stack" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_settings"><label class="integration-option"><input type="checkbox" name="api_enabled" <?= integration_enabled('api')?'checked':'' ?>> <?= e(t('启用只读 API')) ?></label><label class="integration-option"><input type="checkbox" name="webhook_enabled" <?= integration_enabled('webhook')?'checked':'' ?>> <?= e(t('启用 Webhook')) ?></label><label class="field"><span><?= e(t('Webhook HTTPS URL')) ?></span><input name="webhook_url" value="<?= e(setting('integration_webhook_url')) ?>" maxlength="2048"></label><button><?= e(t('保存')) ?></button></form>
+<form class="integration-stack" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_settings"><label class="integration-option"><input type="checkbox" name="api_enabled" <?= integration_enabled('api')?'checked':'' ?>> <?= e(t('启用只读 API')) ?></label><label class="integration-option"><input type="checkbox" name="webhook_enabled" <?= integration_enabled('webhook')?'checked':'' ?>> <?= e(t('启用 Webhook')) ?></label><label class="field"><span><?= e(t('Webhook HTTPS URL')) ?></span><input name="webhook_url" placeholder="https://example.com/webhook" value="<?= e($draftUrl??setting('integration_webhook_url')) ?>" maxlength="2048"><small><?= $lang==='ja'?'ドメインのみの場合は HTTPS のルートに送信します。':'只填域名会自动补全 HTTPS 并使用根路径。接收端有专用路径时请填写完整地址。' ?></small></label><button><?= e(t('保存')) ?></button></form>
 <div class="integration-actions"><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_secret"><button class="secondary"><?= e(t('生成/轮换 Webhook Secret')) ?></button></form>
 <form method="post"><?= csrf_field() ?><button class="secondary" name="action" value="integration_test"><?= $lang==='ja'?'接続テスト':'测试连接' ?></button></form>
 </div></section>

@@ -1,0 +1,1 @@
+{"zh":"Webhook 支持直接填写域名，自动补全 HTTPS，保存失败保留地址并提示原因。","ja":"Webhook のドメイン入力と HTTPS 自動補完に対応。保存エラー時に入力を保持します。","en":"Accept webhook domains and preserve input on validation errors."}
