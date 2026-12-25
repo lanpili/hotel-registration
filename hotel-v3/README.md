@@ -1,6 +1,6 @@
 # Hotel Registration V3
 
-Current version: **3.1.6**. V3 is an independent, fresh installation. It does not import an existing application's database or records.
+Current version: **3.1.8**. V3 is an independent, fresh installation. It does not import an existing application's database or records.
 
 ## Local use
 
@@ -18,7 +18,7 @@ The application version and V3 database schema version are separate. The current
 
 For a future V3 schema change, increase APP_SCHEMA_VERSION and add every sequential, forward-only step to schema_migrations.php. Each step runs in a transaction. Before applying a step, V3 saves a private SQLite snapshot. Restoring an older V3-format backup applies the same registered V3 migration steps to a temporary copy before restore. Do not use this mechanism to import another application's data.
 
-See [INTEGRATION.md](INTEGRATION.md) for the read-only API, signed webhook, CLI queue worker, setup, rollback, and known limitations. Integration remains disabled until configured by an administrator.
+Sign in and open **External system integration → Webhook setup guide** for setup and troubleshooting. The source repository contains the API reference in INTEGRATION.md. Integration remains disabled until configured by an administrator.
 
 ## Backups and Sakura CRON
 
@@ -42,5 +42,5 @@ The public form includes a low-friction honeypot against simple automated spam. 
 
 ## V3 updates
 
-The update feed uses the updates branch of lanpili/hotel-registration on GitHub.
+Use only an authorized distribution channel. A private repository does not permit anonymous downloads. The admin page also accepts a trusted backend update ZIP.
 See INTEGRATION.md in the source repository for the first upgrade and release instructions.

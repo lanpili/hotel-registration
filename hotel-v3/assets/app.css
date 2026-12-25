@@ -19,3 +19,13 @@
 .integration-stats div{padding:14px;background:#f4f8f5;border-radius:8px}
 .integration-stats strong{display:block;margin-top:6px}
 .integration button{white-space:normal;max-width:100%}
+.setup-guide h2{margin-bottom:8px}
+.setup-guide p{font-size:14px;line-height:1.75;margin:8px 0 14px;color:#415a50}
+.setup-guide details{border-top:1px solid var(--line)}
+.setup-guide summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none;font-weight:600;font-size:15px;line-height:1.5;padding:12px 0}
+.setup-guide summary::-webkit-details-marker{display:none}
+.setup-guide summary span{flex:0 0 26px;line-height:26px;text-align:center;border-radius:50%;background:#edf5f0;color:var(--green);font-size:13px}
+.setup-guide summary:after{content:'+';margin-left:auto;font-size:20px;color:var(--green)}
+.setup-guide details[open] summary:after{content:'−'}
+.setup-guide details[open] summary span{color:white;background:var(--green)}
+.setup-guide pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.7;background:#f4f8f5;padding:12px;border-radius:8px}

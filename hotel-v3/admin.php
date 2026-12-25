@@ -353,6 +353,7 @@ if(!$authorized): ?>
 <label class="field full"><span><?= e(t('地图嵌入代码')) ?></span><textarea name="hotel_map_embed" maxlength="8000"><?= e(current_hotel()['map_embed']) ?></textarea><small class="help"><?= e(t('在Google地图中找到酒店，点击分享→嵌入地图→复制HTML，粘贴到这里。也可以只粘贴嵌入链接。')) ?></small></label>
 </div><div class="actions"><button><?= e(t('保存')) ?></button></div></form></section>
 <?php elseif($view==='integration'): ?>
+<?php define('HOTEL_ADMIN_GUIDE', true); require __DIR__.'/webhook_guide.php'; ?>
 <section class="card integration"><h2><?= e(t('外部系统对接')) ?></h2><p class="help"><?= e(t('GET API 仅返回记录事实；新安装保持关闭。测试事件只有管理员主动触发时才会投递。')) ?></p>
 <?php if(isset($newToken)): ?><div class="notice">API Token（<?= e(t('仅显示一次')) ?>）：<code><?= e($newToken) ?></code></div><?php unset($newToken);endif; ?>
 <?php if(isset($newSecret)): ?><div class="notice">Webhook Secret（<?= e(t('仅显示一次')) ?>）：<code><?= e($newSecret) ?></code></div><?php unset($newSecret);endif; ?>
@@ -379,8 +380,10 @@ if(!$authorized): ?>
 </section>
 <section class="card integration"><h3><?= $lang==='ja'?'配信状況':'投递状态' ?></h3>
 <?php
-$cronState=rows("SELECT value FROM integration_settings WHERE key='cron_status'")[0]['value']??($lang==='ja'?'実行記録なし':'暂无运行记录');
+$retryLocale=['zh'=>0,'ja'=>1,'en'=>2][$lang]??0;
+$cronState=rows("SELECT value FROM integration_settings WHERE key='cron_status'")[0]['value']??['暂无运行记录','実行記録なし','No runs recorded'][$retryLocale];
 $workerPath=__DIR__.'/integration_worker.php';
+$workerCommand="/usr/local/bin/php '".str_replace("'", "'\\''", $workerPath)."'";
 $dispatchMode=match(true){
     function_exists('register_shutdown_function')&&function_exists('fastcgi_finish_request')=>'FastCGI',
     function_exists('register_shutdown_function')&&function_exists('litespeed_finish_request')=>'LiteSpeed',
@@ -389,10 +392,12 @@ $dispatchMode=match(true){
 ?>
 <p><?= $lang==='ja'?'保存後の送信方式（Cron 不要）':'保存后的投递方式（无需 Cron）' ?> · <?= e($dispatchMode) ?></p>
 <p class="help"><?= $lang==='ja'?'登録・編集・削除・復元の保存後に送信します。失敗した場合は手動で再送できます。':'新增、修改、删除和恢复登记后自动投递。失败时可在下方手动重发。' ?></p>
-<details><summary><?= $lang==='ja'?'自動再送（任意）':'自动补发（可选）' ?></summary>
-<p><?= $lang==='ja'?'直近の CLI 実行':'最近一次 CLI 队列运行' ?> · <?= e($cronState) ?></p>
-<p class="help"><?= $lang==='ja'?'未送信のイベントを自動再送する場合のみ、次のコマンドを毎分実行してください。':'只有需要自动补发积压事件时，才需配置以下 Cron 命令（每分钟一次）。' ?></p>
-<code>/usr/local/bin/php <?= e("'".str_replace("'", "'\\''", $workerPath)."'") ?></code>
+<details><summary><?= e(['自动补发（可选）','自動再送（任意）','Automatic retries (optional)'][$retryLocale]) ?></summary>
+<p><?= e(['最近一次 CLI 队列运行','直近の CLI 実行','Last CLI run'][$retryLocale]) ?> · <?= e($cronState) ?></p>
+<p class="help"><?= e(['仅检查配置（不会发送事件）','設定の確認のみ（イベントは送信されません）','Configuration check only (no events sent)'][$retryLocale]) ?></p>
+<code><?= e($workerCommand) ?> --check</code>
+<p class="help"><?= e(['自动补发（可选）：此命令会实际发送待投递事件。仅在需要时设置 Cron 每分钟运行一次。','自動再送（任意）：未配信のイベントを実際に送信します。必要な場合のみ Cron で毎分実行してください。','Live automatic retries (optional): this command can deliver pending events. Schedule it with Cron every minute only if needed.'][$retryLocale]) ?></p>
+<code><?= e($workerCommand) ?></code>
 </details>
 <?php $stats=rows('SELECT max(delivered_at) ok,max(failed_at) bad,count(case when delivered_at is null then 1 end) pending FROM integration_outbox')[0]; ?>
 <div class="integration-stats">

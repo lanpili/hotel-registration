@@ -1,0 +1,5 @@
+{
+  "zh": "在管理员后台的外部系统对接页增加可折叠的 Webhook 设置指南，含接收端、只读 API、测试、自动回复核验及排障。无需重新配置。",
+  "ja": "外部システム連携に管理者用 Webhook 設定ガイドを追加しました。受信側・読み取り専用 API・接続テスト・自動返信の確認・再送を解説します。再設定は不要です。",
+  "en": "Added an admin-only Webhook guide for receiver setup, API access, testing, reply checks and troubleshooting. Existing settings are preserved."
+}

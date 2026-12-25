@@ -1,4 +1,5 @@
 import tempfile, shutil, subprocess, json, pathlib, os, concurrent.futures, hashlib, hmac, threading, http.server, urllib.parse, time
+import html, re
 root=pathlib.Path(__file__).resolve().parents[1]
 tmp=tempfile.TemporaryDirectory()
 import atexit
@@ -124,6 +125,30 @@ db("""$db->exec("UPDATE integration_outbox SET available_at='' WHERE delivered_a
 work(0);assert len(seen)==10
 php("""session_id('deliverytest');require 'app.php';$db->exec("INSERT INTO admins VALUES(1,'demo','sample')");
     $_SESSION=['admin_id'=>1,'auth_stamp'=>'sample','csrf'=>'demo'];""")
+# Help must be usable without disclosing it on the public/login page or sending a test.
+def help_page(lang, authenticated, view='integration'):
+    session = "session_id('deliverytest');" if authenticated else ''
+    return php(session+"$_SERVER['HTTPS']='on';$_SERVER['REQUEST_METHOD']='GET';$_GET=['view'=>'"+view+"','lang'=>'"+lang+"'];require 'admin.php';")
+for language,title in [('zh','Webhook 设置指南'),('ja','Webhook 設定ガイド'),('en','Webhook setup guide')]:
+    assert 'id="webhook-guide"' not in help_page(language,False)
+    guide_page=help_page(language,True)
+    assert 'id="webhook-guide"' in guide_page and title in guide_page, language
+    guide=guide_page.split('id="webhook-guide"',1)[1].split('</section>',1)[0]
+    assert guide.count('<details')>=6 and '<form' not in guide and '<script' not in guide
+    for word in ('webhook.test','X-Arashi-Signature','Hostex','Hermes','registration.created','registration.restored','Cron','nginx','secret_unavailable','/api/v1/registrations'):
+        assert word in guide, word
+    assert secret.decode() not in guide_page and 'receiver.test' not in guide
+    retry_title={'zh':'自动补发（可选）','ja':'自動再送（任意）','en':'Automatic retries (optional)'}[language]
+    retry=re.search(r'<details>\s*<summary>'+re.escape(retry_title)+r'</summary>(.*?)</details>',guide_page,re.S)
+    assert retry, language
+    commands=[html.unescape(cmd) for cmd in re.findall(r'<code>(.*?)</code>',retry.group(1),re.S)]
+    live=f"/usr/local/bin/php '{pathlib.Path('integration_worker.php').resolve()}'"
+    assert commands==[live+' --check',live], (language,commands)
+    assert 'id="webhook-guide"' not in help_page(language,True,'update')
+help_page('zh',True)  # Restore the admin session language for the edit tests below.
+assert php("require 'webhook_guide.php';")==''
+assert len(seen)==10
+print('Admin-only guide, languages, redaction and passive reads OK')
 def admin(action,row=0):
     page=php("""session_id('deliverytest');$_SERVER['HTTPS']='on';$_SERVER['REQUEST_METHOD']='POST';
     $_GET=['view'=>'integration'];$_POST=['action'=>'"""+action+"""','event_row_id'=>'"""+str(row)+"""','csrf'=>'demo'];require 'admin.php';""")
