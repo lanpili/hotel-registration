@@ -148,6 +148,18 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 $newSecret=$secret;
             }elseif($action==='integration_revoke'){
                 query('UPDATE integration_tokens SET revoked_at=:now WHERE id=:id AND revoked_at IS NULL',['now'=>date('c'),'id'=>(int)($_POST['token_id']??0)]);$view='integration';
+            }elseif($action==='integration_delete_token'){
+                $view='integration';
+                $id=filter_var($_POST['token_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                if(!$id)throw new RuntimeException(t('输入内容过长或格式错误。'));
+                $db->exec('BEGIN IMMEDIATE');
+                try{
+                    query('DELETE FROM integration_tokens WHERE id=:id AND revoked_at IS NOT NULL',['id'=>$id]);
+                    if($db->changes()!==1)throw new RuntimeException($lang==='ja'?'取り消し済みの Token のみ削除できます。':'只能删除已撤销的 Token。');
+                    query('DELETE FROM integration_rate WHERE bucket=:bucket',['bucket'=>(string)$id]);
+                    $db->exec('COMMIT');
+                }catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}
+                $message=$lang==='ja'?'Token を削除しました。':'Token 已删除。';
             }elseif($action==='integration_test'){integration_queue('webhook.test',0,[]);$view='integration';
             }elseif($action==='integration_retry'){
                 query("UPDATE integration_outbox SET attempts=0,available_at=:now,locked_at=NULL,last_error='' WHERE id=:id AND delivered_at IS NULL AND locked_at IS NULL",['now'=>date(DateTimeInterface::RFC3339),'id'=>(int)($_POST['event_row_id']??0)]);$view='integration';
@@ -330,7 +342,21 @@ if(!$authorized): ?>
 <form method="post"><?= csrf_field() ?><button class="secondary" name="action" value="integration_test"><?= $lang==='ja'?'接続テスト':'测试连接' ?></button></form>
 </div></section>
 <section class="card integration"><h3><?= e(t('创建 API Token')) ?></h3><form class="integration-stack" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_token"><label class="integration-option"><input required type="checkbox" name="read_names"><?= $lang==="ja"?"全宿泊者の氏名の読み取りを許可":"允许读取全部入住人姓名" ?></label><?php foreach(hotels() as $hotel): ?><label class="integration-option"><input type="checkbox" name="hotel_ids[]" value="<?= (int)$hotel['id'] ?>"> <?= e($hotel['name']) ?>（ID <?= (int)$hotel['id'] ?>）</label><?php endforeach; ?><button><?= e(t('生成 Token')) ?></button></form>
-<h3><?= e(t('Token')) ?></h3><?php foreach(rows('SELECT id,hotel_ids,created_at,revoked_at FROM integration_tokens ORDER BY id DESC') as $token): ?><div class="integration-row"><span>#<?= (int)$token['id'] ?> <?= $lang==="ja"?"ホテル":"酒店" ?> <?= e((string)$token['hotel_ids']) ?> <?= e(t($token['revoked_at']?'已撤销':'有效')) ?> </span><form class="inline" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_revoke"><input type="hidden" name="token_id" value="<?= (int)$token['id'] ?>"><button class="danger"><?= e(t('撤销')) ?></button></form></div><?php endforeach; ?>
+<h3><?= e(t('Token')) ?></h3>
+<?php foreach(rows('SELECT id,hotel_ids,revoked_at FROM integration_tokens ORDER BY id DESC') as $token):
+    $revoked=$token['revoked_at']!==null;
+    $confirm=$lang==='ja'?'この取り消し済みの Token を完全に削除しますか？':'确定永久删除这条已撤销的 Token 记录吗？';
+?>
+<div class="integration-row">
+    <span>#<?= (int)$token['id'] ?> <?= $lang==='ja'?'ホテル':'酒店' ?> <?= e($token['hotel_ids']) ?> <?= e(t($revoked?'已撤销':'有效')) ?></span>
+    <form class="inline" method="post" <?php if($revoked): ?>data-confirm="<?= e($confirm) ?>"<?php endif; ?>>
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="<?= $revoked?'integration_delete_token':'integration_revoke' ?>">
+        <input type="hidden" name="token_id" value="<?= (int)$token['id'] ?>">
+        <button class="danger"><?= e(t($revoked?'删除':'撤销')) ?></button>
+    </form>
+</div>
+<?php endforeach; ?>
 </section>
 <section class="card integration"><h3><?= $lang==='ja'?'配信状況':'投递状态' ?></h3>
 <?php $stats=rows('SELECT max(delivered_at) ok,max(failed_at) bad,count(case when delivered_at is null then 1 end) pending FROM integration_outbox')[0]; ?>

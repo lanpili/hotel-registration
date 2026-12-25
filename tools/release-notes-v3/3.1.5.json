@@ -1,0 +1,1 @@
+{"zh":"已撤销的 Token 可确认删除，同时清除对应限流记录。","ja":"取り消し済みの Token と対応するレート制限記録を削除できます。","en":"Allow deletion of revoked tokens and their rate counters."}

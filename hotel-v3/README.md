@@ -1,6 +1,6 @@
 # Hotel Registration V3
 
-Current version: **3.1.4**. V3 is an independent, fresh installation. It does not import an existing application's database or records.
+Current version: **3.1.5**. V3 is an independent, fresh installation. It does not import an existing application's database or records.
 
 ## Local use
 
@@ -14,7 +14,7 @@ The deployment ZIP has a top-level hotel-v3/ directory. Put that directory at th
 
 ## V3 database upgrades
 
-The application version and V3 database schema version are separate. The current schema is version **2**. Release 3.1.4 adds opt-in external integration tables through a forward-only, transactional migration. It does not backfill or transmit historical registration events.
+The application version and V3 database schema version are separate. The current schema is version **2**. Release 3.1.5 adds opt-in external integration tables through a forward-only, transactional migration. It does not backfill or transmit historical registration events.
 
 For a future V3 schema change, increase APP_SCHEMA_VERSION and add every sequential, forward-only step to schema_migrations.php. Each step runs in a transaction. Before applying a step, V3 saves a private SQLite snapshot. Restoring an older V3-format backup applies the same registered V3 migration steps to a temporary copy before restore. Do not use this mechanism to import another application's data.
 
