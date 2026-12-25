@@ -5,7 +5,9 @@ const UPDATE_FEED_LIMIT = 16384;
 function update_feed_fetch(string $filename,int $limit): string {
     if($filename!=='latest.json'&&!preg_match('/\Ahotel-update-v3-[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}\.zip\z/',$filename))throw invalid_update();
     if(!function_exists('curl_init'))throw new RuntimeException(t('在线检查需要 PHP cURL，仍可手动上传 ZIP。'));
-    $handle=curl_init(UPDATE_FEED_URL.$filename);
+    $url=UPDATE_FEED_URL.$filename;
+    if($filename==='latest.json')$url.='?check='.bin2hex(random_bytes(8));
+    $handle=curl_init($url);
     $body='';
     try{
         curl_setopt_array($handle,[

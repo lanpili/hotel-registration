@@ -313,9 +313,11 @@ if(!$authorized): ?>
 <h3><?= e(t('待投递事件')) ?></h3><?php if(!$stats['pending']): ?><p class="help"><?= $lang==='ja'?'配信待ちのイベントはありません。':'暂无待投递事件。' ?></p><?php endif; ?><?php foreach(rows('SELECT id,event_type,attempts,last_error FROM integration_outbox WHERE delivered_at IS NULL ORDER BY id DESC LIMIT 30') as $event): ?><div class="integration-row"><span>#<?= (int)$event['id'] ?> <?= e($event['event_type']) ?> <?= e(t('次数')) ?> <?= (int)$event['attempts'] ?> <?= e(t('错误')) ?> <?= e($event['last_error']) ?> </span><form class="inline" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_retry"><input type="hidden" name="event_row_id" value="<?= (int)$event['id'] ?>"><button><?= e(t('手动重发')) ?></button></form></div><?php endforeach; ?></section>
 <?php elseif($view==='update'): ?>
 <section class="card"><h2><?= e(t('系统更新')) ?></h2><p class="help"><?= e(t('当前版本')) ?>：v<?= e(APP_VERSION) ?></p><p class="muted"><?= e(t('只上传可信来源提供的专用更新ZIP。安装前下载完整备份；程序更新不会修改登记数据、照片和酒店设置。')) ?></p>
-<p class="help">PHP <?= e(PHP_VERSION) ?></p>
+<p class="help">PHP <?= e(PHP_VERSION) ?> · <?= $lang==='ja'?'更新元':'更新源' ?> <a href="<?= e(UPDATE_FEED_URL) ?>latest.json" target="_blank" rel="noreferrer">GitHub · lanpili/hotel-registration · updates</a></p>
 <form method="post" action="admin.php?view=update"><?= csrf_field() ?><input type="hidden" name="action" value="check_online_update"><div class="actions"><button class="secondary"><?= e(t('检查更新')) ?></button></div></form>
-<?php if($online=online_update_status()):
+<?php if($online=online_update_status()): ?>
+<p class="help"><?= $lang==='ja'?'最終確認':'上次检查' ?> <?= e(date('Y-m-d H:i:s T',$online['checked_at'])) ?></p>
+<?php
     $newer=version_compare($online['version'],APP_VERSION,'>');
     $compatible=version_compare(PHP_VERSION,$online['min_php'],'>=');
     $notes=$online['notes'][$lang]?:($online['notes']['en']?:$online['notes']['zh']);
