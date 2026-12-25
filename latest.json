@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "3.1.7",
+    "version": "3.1.8",
     "min_php": "8.1.34",
-    "size": 87424,
-    "sha256": "77ea1a8f34932a1d6600fb2bde477e6d1a37c37bc447b885f06b3b4d7ff9cff0",
+    "size": 97154,
+    "sha256": "0a4df78740fe5a85ad37b4606abf83cf2977c76b0621001de287c4bce58f5208",
     "notes": {
-        "zh": "登记新增、修改、删除、恢复后立即投递 Webhook，无需配置 Cron。发送失败不影响登记，可手动重发或选用定时补发。",
-        "ja": "登録・編集・削除・復元後に Webhook を即時送信。Cron は不要です。送信に失敗しても登録は保存され、手動または任意の定期処理で再送できます。",
-        "en": "Send webhooks after registration creation, editing, deletion and restoration without Cron. Failed delivery preserves the registration and supports manual or optional scheduled retries."
+        "zh": "在管理员后台的外部系统对接页增加可折叠的 Webhook 设置指南，含接收端、只读 API、测试、自动回复核验及排障。无需重新配置。",
+        "ja": "外部システム連携に管理者用 Webhook 設定ガイドを追加しました。受信側・読み取り専用 API・接続テスト・自動返信の確認・再送を解説します。再設定は不要です。",
+        "en": "Added an admin-only Webhook guide for receiver setup, API access, testing, reply checks and troubleshooting. Existing settings are preserved."
     }
 }
