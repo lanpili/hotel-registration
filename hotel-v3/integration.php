@@ -1,0 +1,59 @@
+<?php
+function integration_enabled(string $key): bool {return setting('integration_'.$key)==='1';}
+
+function integration_save_secret(string $secret): void {
+    $dir=realpath(getenv('ARASHI_SECRET_DIR')?:'/nonexistent');
+    $root=realpath(($_SERVER['DOCUMENT_ROOT']??'')?:__DIR__);
+    if(!$dir||!$root||str_starts_with(strtolower($dir.DIRECTORY_SEPARATOR),strtolower($root.DIRECTORY_SEPARATOR)))
+        throw new RuntimeException('ARASHI_SECRET_DIR');
+    $tmp=tempnam($dir,'key');
+    if(!$tmp||dirname($tmp)!==$dir||!chmod($tmp,0600)||file_put_contents($tmp,$secret)!==64||!rename($tmp,$dir.'/arashi.key'))
+        throw new RuntimeException('secret_write');
+}
+function integration_secret(): string {
+    $dir=getenv('ARASHI_SECRET_DIR');
+    $s=$dir?@file_get_contents($dir.'/arashi.key'):'';
+    return is_string($s)&&preg_match('/^[a-f0-9]{64}$/D',$s)?$s:'';
+}
+function integration_target(string $url): array {
+    if(!preg_match('~^https://([a-z0-9.-]+\.[a-z]{2,63})(/[a-zA-Z0-9/_-]+)$~D',$url,$m)
+       ||!filter_var($m[1],FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME))throw new RuntimeException('invalid_target');
+    $ips=gethostbynamel($m[1])?:[];
+    if(!$ips)throw new RuntimeException('dns_failed');
+    foreach($ips as $ip){
+        if(!filter_var($ip,FILTER_VALIDATE_IP,FILTER_FLAG_IPV4|FILTER_FLAG_NO_PRIV_RANGE|FILTER_FLAG_NO_RES_RANGE)
+           ||preg_match('/^(?:0\.|100\.(?:6[4-9]|[789]\d|1[01]\d|12[0-7])\.|192\.0\.|192\.88\.99\.|198\.(?:18|19|51)\.|203\.0\.113\.|(?:22[4-9]|23\d)\.|168\.63\.129\.16$)/',$ip))
+            throw new RuntimeException('address_forbidden');
+    }
+    return [$m[1],$ips[0]];
+}
+function integration_queue(string $type,int $id,array $data): void {
+    if(!integration_enabled('webhook'))return;
+    $hex=bin2hex(random_bytes(16));
+    $hex[12]='4';$hex[16]='89ab'[random_int(0,3)];
+    $event=vsprintf('%s%s-%s-%s-%s-%s%s%s',str_split($hex,4));
+    $now=date('c');
+    $payload=json_encode(['version'=>'1.0','event_id'=>$event,'event'=>$type,'timestamp'=>$now,'data'=>(object)$data],JSON_THROW_ON_ERROR);
+    $revision=$data['revision']??0;
+    query('INSERT INTO integration_outbox(event_id,event_type,booking_id,revision,payload,created_at,available_at)
+        VALUES(:event,:type,:id,:revision,:payload,:now,:now)',compact('event','type','id','revision','payload','now'));
+}
+function integration_emit(string $type,int $id,?array $unused=null):void {
+    $b=rows('SELECT hotel_id,reference,arrival,departure,deleted_at FROM bookings WHERE id=:id',compact('id'))[0];
+    $last=rows('SELECT * FROM integration_changes WHERE booking_id=:id ORDER BY revision DESC LIMIT 1',compact('id'))[0]??null;
+    $rev=($last['revision']??0)+1;
+    $loc=['hotel_id'=>$b['hotel_id'],'check_in'=>substr($b['arrival'],0,10),'check_out'=>substr($b['departure'],0,10)];
+    $old=$last?['hotel_id'=>$last['hotel_id'],'check_in'=>$last['cin'],'check_out'=>$last['cout']]:null;
+    if($old===$loc)$old=null;
+    $count=count(integration_names($id));
+    $data=['registration_id'=>$b['reference'],'revision'=>$rev,'guest_count'=>$count]+$loc;
+    if($old)$data['previous']=$old;
+    query('INSERT INTO integration_changes(booking_id,ref,revision,hotel_id,cin,cout,stamp,deleted,old_hotel,old_in,old_out)
+        VALUES(:id,:ref,:rev,:hotel_id,:check_in,:check_out,:stamp,:deleted,:oh,:oi,:oo)',
+        $loc+['id'=>$id,'ref'=>$b['reference'],'rev'=>$rev,'stamp'=>date('c'),'deleted'=>$b['deleted_at'],
+        'oh'=>$old['hotel_id']??null,'oi'=>$old['check_in']??null,'oo'=>$old['check_out']??null]);
+    integration_queue($type,$id,$data);
+}
+function integration_names(int $id):array {
+    return array_values(array_filter(array_column(rows('SELECT name FROM guests WHERE booking_id=:id ORDER BY id',compact('id')),'name'),fn($v)=>trim($v)!==''));
+}

@@ -1,0 +1,7 @@
+__pycache__/
+release/
+*.sqlite*
+*.db
+*.key
+*.secret
+.env

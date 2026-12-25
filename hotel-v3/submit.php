@@ -1,0 +1,67 @@
+<?php
+require __DIR__ . '/app.php';
+require_once __DIR__ . '/uploads.php';
+require_once __DIR__ . '/integration.php';
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
+$saved=[]; $transaction=false; $failureCode='unexpected';
+try {
+    if ($_SERVER['REQUEST_METHOD']!=='POST') { $failureCode='method_not_post';http_response_code(405);throw new RuntimeException(t('页面已失效，请刷新后重试。')); }
+    $failureCode='request_too_large';check_upload_request();
+    $failureCode='hotel_mismatch';
+    $hotelSlug=input($_POST,'hotel',100);$hotel=rows('SELECT id,slug,active FROM hotels WHERE slug=:slug',['slug'=>$hotelSlug])[0]??null;
+    if(!$hotel||$hotel['slug']!==current_hotel()['slug'])throw new RuntimeException(t('页面已失效，请刷新后重试。'));
+    $failureCode='hotel_inactive';
+    if((int)$hotel['active']!==1)throw new RuntimeException(t('此酒店当前已暂停登记，请联系酒店。'));
+    $failureCode='form_token_invalid_or_expired';
+    $requestKey=input($_POST,'reference',32);
+    $issuedAtValue=input($_POST,'form_issued_at',12);
+    $signature=input($_POST,'form_signature',64);
+    if(!ctype_digit($issuedAtValue)||!valid_registration_form_token($requestKey,(int)$hotel['id'],(int)$issuedAtValue,$signature))throw new RuntimeException(t('页面已失效，请刷新后重试。'));
+    $existing=rows('SELECT reference FROM bookings WHERE request_key=:key OR (request_key IS NULL AND reference=:key)', ['key'=>$requestKey])[0]??null;
+    if ($existing) {
+        echo json_encode(['ok'=>true,'reference'=>$existing['reference']]); exit;
+    }
+    $failureCode='form_validation';
+    [$arrival,$departure]=dates($_POST);
+    $guestCount=guest_count($_POST);
+    $remarks=input($_POST,'remarks',2000);
+    $guests=$_POST['guests']??null;
+    if (!is_array($guests)||count($guests)!==$guestCount) throw new RuntimeException(t('请填写所有必填项。'));
+    $failureCode='guest_and_file_validation';
+    $valid=[];$uploads=[];$fileCount=0;$totalSize=0;$limits=upload_limits();
+    for($index=0;$index<$guestCount;$index++){
+        if(!is_array($guests[$index]??null))throw new RuntimeException(t('请填写所有必填项。'));
+        $failureCode='guest_field_validation';
+        $valid[$index]=roster_guest($guests[$index],true,$index===0,$index+1);
+        $failureCode='restored_or_uploaded_file_validation';
+        $uploads[$index]=validated_uploads($index,false);
+        if($valid[$index]['passport_mode']==='copy'&&!$uploads[$index])throw new RuntimeException(rt('请上传该住客自己的护照副本。'));
+        if($valid[$index]['passport_mode']!=='copy'&&$uploads[$index])throw new RuntimeException(t('输入内容过长或格式错误。'));
+        $fileCount+=count($uploads[$index]);$totalSize+=array_sum(array_column($uploads[$index],'size'));
+    }
+    $failureCode='upload_count_or_size_validation';
+    $postedFiles=$_FILES['documents']['name']??[];
+    if(!is_array($postedFiles)||array_diff_key($postedFiles,$valid))throw new RuntimeException(t('上传失败，请重新选择文件。'));
+    if($fileCount>$limits['count']||$totalSize>$limits['total'])throw new RuntimeException(t('上传总大小超过服务器限制，请减少文件后重试。'));
+    if(input($_POST,'upload_count',3)!==(string)$fileCount)throw new RuntimeException(t('上传失败，请重新选择文件。'));
+    $failureCode='database_write';
+    $db->exec('BEGIN IMMEDIATE');$transaction=true;
+    $existing=rows('SELECT reference FROM bookings WHERE request_key=:key', ['key'=>$requestKey])[0]??null;
+    if($existing){$db->exec('ROLLBACK');$transaction=false;echo json_encode(['ok'=>true,'reference'=>$existing['reference']]);exit;}
+    $submittedAt=new DateTimeImmutable('now');
+    $reference=next_booking_reference($submittedAt->format('Ymd'));
+    query('INSERT INTO bookings(reference,arrival,departure,remarks,created_at,guest_count,request_key,hotel_id) VALUES(:reference,:arrival,:departure,:remarks,:created,:count,:key,:hotel)', ['reference'=>$reference,'arrival'=>$arrival,'departure'=>$departure,'remarks'=>$remarks,'created'=>$submittedAt->format('c'),'count'=>$guestCount,'key'=>$requestKey,'hotel'=>(int)$hotel['id']]);
+    $bookingId=$db->lastInsertRowID();
+    foreach($valid as $index=>$guest)store_uploads($uploads[$index],save_roster_guest($bookingId,$guest),$saved,(int)$hotel['id']);
+    integration_emit('registration.created',(int)$bookingId);
+    $db->exec('COMMIT');$transaction=false;
+    echo json_encode(['ok'=>true,'reference'=>$reference]);
+}catch(Throwable $error){
+    if($transaction)$db->exec('ROLLBACK');
+    foreach($saved as $path)if(is_file($path))unlink($path);
+    if(http_response_code()<400)http_response_code($error instanceof RuntimeException?422:500);
+    $message=$error instanceof RuntimeException?$error->getMessage():t('保存失败，请稍后重试。');
+    error_log('Hotel registration failure ['.$failureCode.']; exception='.get_class($error));
+    echo json_encode(['ok'=>false,'error'=>$message],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+}
