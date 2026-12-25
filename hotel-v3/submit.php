@@ -56,7 +56,6 @@ try {
     foreach($valid as $index=>$guest)store_uploads($uploads[$index],save_roster_guest($bookingId,$guest),$saved,(int)$hotel['id']);
     $event=integration_emit('registration.created',(int)$bookingId);
     $db->exec('COMMIT');$transaction=false;
-    echo json_encode(['ok'=>true,'reference'=>$reference]);
 }catch(Throwable $error){
     if($transaction)$db->exec('ROLLBACK');
     foreach($saved as $path)if(is_file($path))unlink($path);
@@ -64,10 +63,12 @@ try {
     $message=$error instanceof RuntimeException?$error->getMessage():t('保存失败，请稍后重试。');
     error_log('Hotel registration failure ['.$failureCode.']; exception='.get_class($error));
     echo json_encode(['ok'=>false,'error'=>$message],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
 }
 
 // Never let dispatch errors enter the rollback/upload cleanup path.
-if(isset($event)&&!$transaction&&http_response_code()<400){
+if($event!==null){
     require_once __DIR__.'/delivery.php';
-    delivery_after_response($event);
+    delivery_on_commit($event);
 }
+echo json_encode(['ok'=>true,'reference'=>$reference]);

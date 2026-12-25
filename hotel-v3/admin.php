@@ -213,23 +213,25 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     $booking=rows('SELECT guest_count,hotel_id,arrival,departure FROM bookings WHERE id=:id',['id'=>$id])[0]??null;
                     $existing=count(booking_guests($id));
                     if(!$booking||$existing>=10||($booking['guest_count']!==null&&$existing>=(int)$booking['guest_count']))throw new RuntimeException(t('输入内容过长或格式错误。'));
-                    save_roster_guest($id,roster_guest([]));integration_emit('registration.updated',$id,['hotel_id'=>(int)$booking['hotel_id'],'check_in'=>substr((string)$booking['arrival'],0,10),'check_out'=>substr((string)$booking['departure'],0,10)]);$db->exec('COMMIT');
+                    save_roster_guest($id,roster_guest([]));
+                    $eventId=integration_emit('registration.updated',$id);
+                    $db->exec('COMMIT');
                 }catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}
+                delivery_on_commit($eventId);
                 $message=t('记录已保存。');
             }elseif($action==='edit'){
-                $id=(int)($_POST['id']??0);$booking=rows('SELECT * FROM bookings WHERE id=:id',['id'=>$id])[0]??null;
-                if(!$booking)throw new RuntimeException(t('输入内容过长或格式错误。'));
+                $id=(int)($_POST['id']??0);
                 [$arrival,$departure]=dates($_POST);$room=input($_POST,'room',100);$remarks=input($_POST,'remarks',2000);
                 $guestCount=guest_count($_POST);$view='edit';$_GET['id']=$id;
                 $actualArrival=roster_datetime($_POST,'actual_arrival');$actualDeparture=roster_datetime($_POST,'actual_departure');
                 if($actualDeparture!==''&&($actualArrival===''||$actualDeparture<=$actualArrival))throw new RuntimeException(t('离开时间必须晚于到达时间。'));
-                $valid=[];foreach(booking_guests($id) as $guest){$data=$_POST['guests'][$guest['id']]??null;if(!is_array($data))throw new RuntimeException(t('请填写所有必填项。'));$valid[$guest['id']]=roster_guest($data);}
-                if(count($valid)>$guestCount)throw new RuntimeException(t('输入内容过长或格式错误。'));
                 $db->exec('BEGIN IMMEDIATE');
-                $previous=['hotel_id'=>(int)$booking['hotel_id'],'check_in'=>substr((string)$booking['arrival'],0,10),'check_out'=>substr((string)$booking['departure'],0,10)];
                 $copies=[];
                 try{
                     $source=require_booking_hotel($id);
+                    $originalGuests=booking_guests($id);
+                    $valid=[];foreach($originalGuests as $guest){$data=$_POST['guests'][$guest['id']]??null;if(!is_array($data))throw new RuntimeException(t('请填写所有必填项。'));$valid[$guest['id']]=roster_guest($data);}
+                    if(count($valid)>$guestCount)throw new RuntimeException(t('输入内容过长或格式错误。'));
                     $target=(int)($_POST['target_hotel']??$source['hotel_id']);
                     if($target!==$source['hotel_id']){
                         if(!rows('SELECT id FROM hotels WHERE active=1 AND id=:target',compact('target'))||$source['deleted_at']!==null)throw new RuntimeException('invalid_hotel');
@@ -246,20 +248,33 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                         }
                         query('UPDATE bookings SET hotel_id=:target WHERE id=:id',compact('target','id'));
                     }
-                    query('UPDATE bookings SET arrival=:arrival,departure=:departure,room=:room,remarks=:remarks,guest_count=:count,actual_arrival=:actualArrival,actual_departure=:actualDeparture WHERE id=:id',compact('arrival','departure','room','remarks','actualArrival','actualDeparture','id')+['count'=>$guestCount]);foreach($valid as $guestId=>$data)save_roster_guest($id,$data,$guestId);integration_emit('registration.updated',$id);
+                    query('UPDATE bookings SET arrival=:arrival,departure=:departure,room=:room,remarks=:remarks,guest_count=:count,actual_arrival=:actualArrival,actual_departure=:actualDeparture WHERE id=:id',compact('arrival','departure','room','remarks','actualArrival','actualDeparture','id')+['count'=>$guestCount]);foreach($valid as $guestId=>$data)save_roster_guest($id,$data,$guestId);
+                    $savedBooking=rows('SELECT * FROM bookings WHERE id=:id',compact('id'))[0];
+                    $changed=$source!==$savedBooking||$originalGuests!==booking_guests($id);
+                    $eventId=$changed?integration_emit('registration.updated',$id):null;
                     $db->exec('COMMIT');
                 }catch(Throwable $err){
                     $db->exec('ROLLBACK');
                     foreach($copies as $to=>$from)if(is_file($to))unlink($to);
                     throw $err;
                 }
+                delivery_on_commit($eventId);
                 foreach($copies as $from)unlink($from);
                 $_SESSION['admin_hotel_id']=$target;
                 $_GET['hotel_id']=$target;
                 $message=t('记录已保存。');
             }elseif(in_array($action,['delete','restore','purge'],true)){
                 $id=(int)($_POST['id']??0);
-                if($action==='delete'||$action==='restore'){$booking=rows('SELECT * FROM bookings WHERE id=:id',['id'=>$id])[0]??null;if(!$booking)throw new RuntimeException(t('输入内容过长或格式错误。'));$previous=['hotel_id'=>(int)$booking['hotel_id'],'check_in'=>substr((string)$booking['arrival'],0,10),'check_out'=>substr((string)$booking['departure'],0,10)];$db->exec('BEGIN IMMEDIATE');try{if($action==='delete')query('UPDATE bookings SET deleted_at=:now WHERE id=:id AND deleted_at IS NULL',['now'=>date('c'),'id'=>$id]);else query('UPDATE bookings SET deleted_at=NULL WHERE id=:id AND deleted_at IS NOT NULL',['id'=>$id]);if($db->changes())integration_emit($action==='delete'?'registration.deleted':'registration.restored',$id,$previous);$db->exec('COMMIT');}catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}}
+                if($action==='delete'||$action==='restore'){
+                    $db->exec('BEGIN IMMEDIATE');
+                    try{
+                        if($action==='delete')query('UPDATE bookings SET deleted_at=:now WHERE id=:id AND deleted_at IS NULL',['now'=>date('c'),'id'=>$id]);
+                        else query('UPDATE bookings SET deleted_at=NULL WHERE id=:id AND deleted_at IS NOT NULL',['id'=>$id]);
+                        $eventId=$db->changes()?integration_emit($action==='delete'?'registration.deleted':'registration.restored',$id):null;
+                        $db->exec('COMMIT');
+                    }catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}
+                    delivery_on_commit($eventId);
+                }
                 else{
                     $db->exec('BEGIN IMMEDIATE');
                     try{$files=rows('SELECT f.stored_name,b.hotel_id FROM files f JOIN guests g ON g.id=f.guest_id JOIN bookings b ON b.id=g.booking_id WHERE b.id=:id AND b.deleted_at IS NOT NULL',['id'=>$id]);query('DELETE FROM bookings WHERE id=:id AND deleted_at IS NOT NULL',['id'=>$id]);$db->exec('COMMIT');}catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}
@@ -367,16 +382,18 @@ if(!$authorized): ?>
 $cronState=rows("SELECT value FROM integration_settings WHERE key='cron_status'")[0]['value']??($lang==='ja'?'実行記録なし':'暂无运行记录');
 $workerPath=__DIR__.'/integration_worker.php';
 $dispatchMode=match(true){
-    function_exists('fastcgi_finish_request')=>'FastCGI',
-    function_exists('litespeed_finish_request')=>'LiteSpeed',
-    DIRECTORY_SEPARATOR==='/'&&function_exists('exec')&&@is_executable('/usr/local/bin/php')=>'CLI + Cron',
-    default=>'Cron'
+    function_exists('register_shutdown_function')&&function_exists('fastcgi_finish_request')=>'FastCGI',
+    function_exists('register_shutdown_function')&&function_exists('litespeed_finish_request')=>'LiteSpeed',
+    default=>$lang==='ja'?'即時送信（短いタイムアウト）':'立即投递（短超时）'
 };
 ?>
-<p><?= $lang==='ja'?'直近の CLI 定期実行':'最近一次 CLI 队列运行' ?> · <?= e($cronState) ?></p>
-<p><?= $lang==='ja'?'登録後の送信方式':'提交后的投递方式' ?> · <?= e($dispatchMode) ?></p>
-<p class="help"><?= $lang==='ja'?'CRON コマンド（1分ごと）':'Cron 命令（建议每分钟）' ?></p>
+<p><?= $lang==='ja'?'保存後の送信方式（Cron 不要）':'保存后的投递方式（无需 Cron）' ?> · <?= e($dispatchMode) ?></p>
+<p class="help"><?= $lang==='ja'?'登録・編集・削除・復元の保存後に送信します。失敗した場合は手動で再送できます。':'新增、修改、删除和恢复登记后自动投递。失败时可在下方手动重发。' ?></p>
+<details><summary><?= $lang==='ja'?'自動再送（任意）':'自动补发（可选）' ?></summary>
+<p><?= $lang==='ja'?'直近の CLI 実行':'最近一次 CLI 队列运行' ?> · <?= e($cronState) ?></p>
+<p class="help"><?= $lang==='ja'?'未送信のイベントを自動再送する場合のみ、次のコマンドを毎分実行してください。':'只有需要自动补发积压事件时，才需配置以下 Cron 命令（每分钟一次）。' ?></p>
 <code>/usr/local/bin/php <?= e("'".str_replace("'", "'\\''", $workerPath)."'") ?></code>
+</details>
 <?php $stats=rows('SELECT max(delivered_at) ok,max(failed_at) bad,count(case when delivered_at is null then 1 end) pending FROM integration_outbox')[0]; ?>
 <div class="integration-stats">
 <?php foreach(['ok'=>['最近成功','最終成功'],'bad'=>['最近失败','最終失敗'],'pending'=>['积压','未配信']] as $key=>$labels): ?>

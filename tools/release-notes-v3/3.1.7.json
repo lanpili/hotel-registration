@@ -1,0 +1,1 @@
+{"zh":"登记新增、修改、删除、恢复后立即投递 Webhook，无需配置 Cron。发送失败不影响登记，可手动重发或选用定时补发。","ja":"登録・編集・削除・復元後に Webhook を即時送信。Cron は不要です。送信に失敗しても登録は保存され、手動または任意の定期処理で再送できます。","en":"Send webhooks after registration creation, editing, deletion and restoration without Cron. Failed delivery preserves the registration and supports manual or optional scheduled retries."}

@@ -8,7 +8,7 @@ function delivery_config_error(string $url,string $secret):string {
     return '';
 }
 
-function deliver_event(array $item,string $url,string $secret):array {
+function deliver_event(array $item,string $url,string $secret,bool $inline=false):array {
     [$host,$ip,$port]=integration_target($url);
     $body=$item['payload'];
     $timestamp=time();
@@ -20,7 +20,7 @@ function deliver_event(array $item,string $url,string $secret):array {
             'X-Arashi-Event-ID: '.$item['event_id'],'X-Arashi-Timestamp: '.$timestamp,
             'X-Arashi-Signature: sha256='.$signature],
         CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_PROXY=>'',CURLOPT_IPRESOLVE=>CURL_IPRESOLVE_V4,
-        CURLOPT_CONNECTTIMEOUT=>2,CURLOPT_TIMEOUT=>5,CURLOPT_FOLLOWLOCATION=>false,
+        CURLOPT_CONNECTTIMEOUT=>($inline?1:2),CURLOPT_TIMEOUT=>($inline?2:5),CURLOPT_FOLLOWLOCATION=>false,
         CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
         CURLOPT_RESOLVE=>[$host.':'.$port.':'.$ip],
         CURLOPT_WRITEFUNCTION=>static fn($ch,$chunk)=>strlen($chunk)
@@ -44,6 +44,12 @@ function delivery_once(string $mode='cron',int|string $target=0):array {
         $secret=integration_secret();
         $problem=delivery_config_error($url,$secret);
         if($problem!==''){
+            // The web request owns only its new event; never touch another worker's lease.
+            if(in_array($mode,['event','inline'],true)&&$problem!=='webhook_disabled'){
+                query('UPDATE integration_outbox SET last_error=:error,failed_at=:now
+                    WHERE event_id=:event AND delivered_at IS NULL AND locked_at IS NULL AND attempts=0',
+                    ['error'=>$problem,'now'=>date('c'),'event'=>$target]);
+            }
             $db->exec('COMMIT');
             return [0,$problem];
         }
@@ -75,7 +81,7 @@ function delivery_once(string $mode='cron',int|string $target=0):array {
         $db->exec('ROLLBACK');
         throw $e;
     }
-    try{[$status,$error]=deliver_event($item,$url,$secret);}
+    try{[$status,$error]=deliver_event($item,$url,$secret,$mode==='inline');}
     catch(Throwable $e){
         $status=0;
         $error=in_array($e->getMessage(),['dns_failed','address_forbidden','invalid_target'],true)?$e->getMessage():'transport_error';
@@ -88,22 +94,32 @@ function delivery_once(string $mode='cron',int|string $target=0):array {
     return [$status,$error];
 }
 
-function delivery_after_response(string $event):void {
+// Schedule only after COMMIT. Wait for the complete response, including admin HTML.
+function delivery_on_commit(?string $event):void {
+    if($event===null)return;
+    if(function_exists('ignore_user_abort'))ignore_user_abort(true);
+    if(function_exists('register_shutdown_function')){
+        register_shutdown_function('delivery_after_response',$event);
+    }else{
+        delivery_after_response($event,false);
+    }
+}
+
+// Never drain unrelated rows on a web request.
+function delivery_after_response(string $event,bool $mayFinish=true):void {
     try{
-        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
-        ignore_user_abort(true);
+        if($mayFinish&&session_status()===PHP_SESSION_ACTIVE)session_write_close();
+        $finished=false;
         foreach(['fastcgi_finish_request','litespeed_finish_request'] as $finish){
-            if(function_exists($finish)&&$finish()){
-                delivery_once('event',$event);
-                return;
-            }
+            if(!$mayFinish||!function_exists($finish))continue;
+            try{$finished=(bool)$finish();}catch(Throwable){$finished=false;}
+            if($finished)break;
         }
-        // CGI hosts without a response-finishing API may permit a detached CLI process.
-        if(PHP_SAPI!=='cli'&&DIRECTORY_SEPARATOR==='/'&&function_exists('exec')&&@is_executable('/usr/local/bin/php')){
-            @exec('/usr/local/bin/php '.escapeshellarg(__DIR__.'/integration_worker.php').' --event '.escapeshellarg($event).' </dev/null >/dev/null 2>&1 &');
-        }
+        // Plain CGI: perform one bounded transfer, not an unverified shell launch.
+        delivery_once($finished?'event':'inline',$event);
     }catch(Throwable){
-        // The registration is already committed. Cron recovers the queued row.
+        // A failed write/lease must not turn an already saved registration into an error.
+        error_log('Hotel webhook: dispatch incomplete; check pending events');
     }
 }
 

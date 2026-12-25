@@ -6,6 +6,7 @@ atexit.register(os.chdir,os.getcwd())
 os.chdir(tmp.name)
 for f in root.glob('*.php'): shutil.copy(f,'.')
 shutil.copytree(root/'api','api')
+shutil.copytree(root/'assets','assets')
 def php(s):
     r=subprocess.run(['php','-d','curl.cainfo='+str(pathlib.Path('cert.pem').resolve()),'-r',s],capture_output=True,encoding='utf8',check=True)
     assert not r.stderr,r.stderr[:150]
@@ -88,6 +89,8 @@ class Receiver(http.server.BaseHTTPRequestHandler):
         s=self.headers['X-Arashi-Signature']
         assert verify(t,b,s) and not verify(t,b+b' ',s)
         event=json.loads(b)
+        assert event['event_id']==self.headers['X-Arashi-Event-ID'] and event['event']==self.headers['X-Arashi-Event']
+        self.server.received=getattr(self.server,'received',0)+1
         assert set(event['data'])<=set('registration_id revision hotel_id check_in check_out guest_count previous'.split())
         assert b'Example' not in b and b'PRIVATE' not in b
         assert seen.setdefault(event['event_id'],b)==b
@@ -132,6 +135,7 @@ assert 'config_ok' in before.stdout and 'pending=1' in before.stdout and len(see
 page=admin('integration_test')
 assert 'HTTP 204' in page and len(seen)==11
 assert 'integration_worker.php' in page
+assert '无需 Cron' in page and 'CLI + Cron' not in page
 assert 'sent=1' in page,db("echo $db->querySingle('SELECT value FROM integration_settings LIMIT 1');")
 assert db("echo $db->querySingle('SELECT attempts FROM integration_outbox WHERE id=11');")=='0'
 server.reply=503
@@ -152,6 +156,75 @@ assert json.loads(list(seen.values())[-1])['data']['registration_id']==new_id
 assert db("echo $db->querySingle('SELECT attempts FROM integration_outbox WHERE id=11');")=='0'
 work(0);assert len(seen)==14
 print('Admin test 204/503, targeted retry, post-commit delivery and cron recovery OK')
+# Plain PHP without a response-finishing API or a scheduled worker.
+shutil.copy(root/'submit.php',submission)
+def last_event():
+    return json.loads(list(seen.values())[-1])
+plain=submit(['Example Plain'])
+assert last_event()['data'].get('registration_id')==plain, 'new registration needs a worker on plain PHP'
+assert last_event()['event']=='registration.created'
+# Exercise real admin POST handlers, not the worker or direct SQL changes.
+def modify(action):
+    return php("""session_id('deliverytest');$_SERVER['HTTPS']='on';$_SERVER['REQUEST_METHOD']='POST';
+        $_GET=['view'=>'records','hotel_id'=>'2'];
+        $_POST=['action'=>'"""+action+"""','csrf'=>'demo','id'=>'2','hotel_id'=>'2','guest_count'=>'2',
+            'arrival'=>'2027-01-11T15:00','departure'=>'2027-01-13T10:00',
+            'guests'=>[3=>['name'=>'Example Hana Cho']]];require 'admin.php';""")
+for rev,(action,kind) in enumerate([('edit','updated'),('add_roster_guest','updated'),
+                                   ('delete','deleted'),('restore','restored')],2):
+    count=len(seen)
+    received=server.received
+    modify(action)
+    assert server.received==received+1
+    assert len(seen)==count+1, action+' did not deliver exactly one event'
+    event=last_event()
+    assert event['event']=='registration.'+kind and event['data']['registration_id']==b
+    assert event['data']['revision']==rev
+    if action=='edit':
+        assert event['data']['previous']['check_in']=='2027-01-10'
+        def edit_effects():
+            revision=db("echo $db->querySingle('SELECT max(revision) FROM integration_changes WHERE booking_id=2');")
+            queued=db("echo $db->querySingle('SELECT count(*) FROM integration_outbox');")
+            return revision,queued,server.received
+        before_edit=edit_effects()
+        assert '记录已保存。' in modify('edit')
+        after_edit=edit_effects()
+        assert after_edit==before_edit, ('identical edit changed revision, outbox or HTTP count',before_edit,after_edit)
+modify('restore')
+assert server.received==received+1 and len(seen)==count+1, 'no-op restore must not notify'
+print('No Cron: created, edited, added companion, deleted, restored and no-op OK')
+# A local configuration problem must be visible on the affected pending row.
+def latest_row():
+    return json.loads(db("echo json_encode(rows('SELECT * FROM integration_outbox ORDER BY id DESC LIMIT 1')[0]);"))
+keyfile=pathlib.Path(secret_tmp.name)/'arashi.key'
+keyfile.unlink()
+missing=submit(['Example Configuration'])
+row=latest_row()
+assert row['last_error']=='secret_unavailable' and not row['delivered_at'], 'missing secret not recorded'
+keyfile.write_bytes(secret)
+assert 'HTTP 204' in admin('integration_retry',row['id'])
+assert last_event()['data']['registration_id']==missing
+server.reply=503
+failed=submit(['Example Offline'])
+row=latest_row()
+assert not row['delivered_at'] and row['last_error']=='http_503' and row['attempts']==1
+assert api('registration_id='+failed)['total']==1
+server.reply=204
+assert 'HTTP 204' in admin('integration_retry',row['id'])
+assert latest_row()['attempts']==2 and latest_row()['delivered_at']
+assert last_event()['event_id']==row['event_id'] and last_event()['data']['registration_id']==failed
+print('Missing key and HTTP 503 preserve registration and targeted manual retry OK')
+# Force a real transaction failure after enqueue, then check both sides of the boundary.
+received=server.received
+last=latest_row()
+db("""$db->exec("CREATE TRIGGER abort_delivery AFTER INSERT ON integration_outbox BEGIN SELECT RAISE(ABORT,'test rollback'); END");""")
+rejected=subprocess.run(['php','-r',"""session_id('deliverytest');$_SERVER['REQUEST_METHOD']='POST';
+    $_POST=['action'=>'delete','csrf'=>'demo','id'=>'2','hotel_id'=>'2'];require 'admin.php';"""],capture_output=True,text=True,check=True)
+assert 'Hotel admin:' in rejected.stderr and latest_row()==last
+assert db("echo $db->querySingle('SELECT deleted_at IS NULL FROM bookings WHERE id=2');")=='1'
+db("""$db->exec("DROP TRIGGER abort_delivery; UPDATE settings SET value='0' WHERE key='integration_webhook'");""")
+assert submit(['Example Disabled']) and latest_row()==last and server.received==received
+print('Rollback and disabled webhook: no new queue entry or outbound request OK')
 server.shutdown();server.server_close()
 db("""$db->exec("UPDATE integration_rate SET hits=120,expires_at=2147483647");""")
 api(q,err='rate_limited')
