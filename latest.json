@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "3.7.0",
+    "version": "3.7.1",
     "min_php": "8.1.34",
-    "size": 166376,
-    "sha256": "0347c99d5f6157582302e76dc590162205c9b3742ac3548b411896e362314b89",
+    "size": 169312,
+    "sha256": "1bfaa6512f3c88044a260b97ad4a4118d589722605c1d4e757fb17bcc190ed53",
     "notes": {
-        "zh": "系统设置 → 外部系统对接新增可选 Hostex 订单链接同步和 24 小时隔离的虚拟登记测试，无需另设服务器。请核对房源映射与权限，建议配置定时任务。备份不含 Hostex 令牌。保留四个主菜单。3.6.0 升级无需迁移数据库，结构仍为 4。更新前请停写并验证完整备份。",
-        "ja": "システム設定の外部連携に、任意の Hostex 予約リンク同期と、24 時間で失効する独立したテスト登録を追加。別サーバーは不要です。施設の対応と権限を確認し、定期実行を設定してください。バックアップに Hostex トークンは含まれません。メニューは従来の 4 項目です。3.6.0 からの更新は DB 構造 4 のままです。更新前に書き込みを止め、完全バックアップを検証してください。",
-        "en": "Integration settings now offer optional Hostex reservation link sync and isolated 24-hour test registrations. No separate server or new tab is needed. Check property mappings and permissions; cron is recommended. Backups exclude the Hostex token. Upgrading from 3.6.0 requires no migration (schema 4). Pause writes and verify a full backup before updating."
+        "zh": "修复 Hostex 查询日期跨度过大导致已有订单无法补齐的问题。分段核对，新增立即同步、同步计数和错误提示，首次配置自动建议公开根网址。登记库仍为结构 4。升级前请备份；已启用的对接可写入真实订单的专属链接，请先核对映射并保留原消息模板。",
+        "ja": "Hostex の検索期間を分割し、既存予約の同期エラーを修正。手動同期、処理件数とエラー表示、公開 URL の初期入力を追加。DB 構造は 4 のままです。更新前にバックアップを作成してください。有効な連携は実際の予約にリンクを書き込むため、施設の対応を確認し、検証までは従来のメッセージを維持してください。",
+        "en": "Split Hostex searches into shorter date ranges for existing reservations. Added manual sync, counts, error details and a suggested public base URL. Registration schema stays at 4. Back up first. Enabled integrations can write links to real stays; check mappings and keep existing message templates until verified."
     }
 }
