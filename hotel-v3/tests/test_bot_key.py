@@ -37,6 +37,11 @@ class BotKey(unittest.TestCase):
             self.assertNotIn(token,html)
             header="$_SERVER['REQUEST_METHOD']='GET';$_SERVER['HTTP_AUTHORIZATION']='Bearer "+token+"';"
             self.assertEqual(json.loads(php(header+"require 'relay_api.php';")),{'events':[]})
+            routed="$_GET=['route'=>'relay'];require 'api/v1/registrations.php';"
+            forwarded=header.replace('HTTP_AUTHORIZATION','REDIRECT_HTTP_AUTHORIZATION')+"$_SERVER['HTTP_AUTHORIZATION']='';"
+            self.assertEqual(json.loads(php(forwarded+routed)),{'events':[]})
+            php(begin+"bot_change('bot_save',['read']);")
+            self.assertFalse(json.loads(php(header+routed))['ok'])
             php(begin+"bot_change('bot_save',[]);")
             self.assertNotIn('data-key-kind="bot"',php(render))
             self.assertFalse(json.loads(php(header+"require 'relay_api.php';"))['ok'])

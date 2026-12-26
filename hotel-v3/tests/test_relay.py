@@ -1,4 +1,4 @@
-import json, socket, time, http.client
+import json, socket, time, http.client, unittest
 import os, shutil, subprocess, tempfile
 from pathlib import Path
 
@@ -8,6 +8,7 @@ def test_relay():
     with tempfile.TemporaryDirectory() as tmp:
         site = Path(tmp)/'site'
         site.mkdir()
+        shutil.copytree(ROOT/'api',site/'api')
         (Path(tmp)/'private').mkdir(mode=0o700)
         for path in ROOT.glob('*.php'):
             shutil.copy(path, site)
@@ -83,7 +84,7 @@ def test_relay():
         server=subprocess.Popen(['php','-S',f'127.0.0.1:{port}','router.php'],cwd=site,env=env,stderr=subprocess.DEVNULL)
         try:
             token=subprocess.check_output(['php','-d','disable_functions=curl_exec,curl_getinfo,curl_setopt_array','-r',before+'echo $token;'],cwd=site,env=env,text=True)
-            def request(status,body=None,auth=token,path='/relay_api.php'):
+            def request(status,body=None,auth=token,path='/api/v1/registrations.php?route=relay'):
                 conn=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
                 headers={'Authorization':'Bearer '+auth,'Content-Type':'application/json','Hostex-Webhook-Secret-Token':auth}
                 conn.request('GET' if body is None else 'POST',path,None if body is None else json.dumps(body),headers)
@@ -95,6 +96,7 @@ def test_relay():
                 except ConnectionRefusedError: time.sleep(.02)
             request(403,path='/relay_api.php?plain')
             events=request(200)['events']
+            assert events==request(200,path='/relay_api.php')['events']
             assert len(events)==4 and events==request(200)['events']
             assert events[1]==dict(id=2,type='registration_changed',invitation_id=1,hotel_id=2,stay_code='stay',registered=2,expected=3,confirmed=None)
             request(400,{'ack':[1,-1]});request(400,{'ack':list(range(1,102))})
@@ -117,5 +119,9 @@ def test_relay():
         (Path(tmp)/'private/hostex/config.enc').unlink()
         worker=subprocess.run(['php','hostex_worker.php'],cwd=site,env=env,capture_output=True,text=True)
         assert worker.returncode==0 and not json.loads(worker.stdout)['enabled'],worker.stderr
+
+class RelayHTTP(unittest.TestCase):
+    def test_pickup_and_ack(self):
+        test_relay()
 
 if __name__=='__main__': test_relay()

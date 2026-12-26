@@ -12,7 +12,7 @@ class Panel(unittest.TestCase):
             self.assertNotIn('id="module-attendance"',page)
             self.assertNotIn('attendance_api.php',page)
             brief=html.unescape(page.split('id="ai-brief"',1)[1].split('>',1)[1].split('</textarea>',1)[0])
-            for word in ['relay_api.php','number_of_guests','{{cf.registration_link}}','message_created','registration_changed','429','503','Bearer','15','ack']:
+            for word in ['api/v1/registrations.php?route=relay','number_of_guests','{{cf.registration_link}}','message_created','registration_changed','429','503','Bearer','15','ack']:
                 self.assertIn(word,brief)
             self.assertNotIn('value="demo"',brief)
     def test_resync_signal(self):

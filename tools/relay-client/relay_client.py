@@ -117,15 +117,19 @@ class Relay:
         url = urlsplit(config['api'])
         self.token = config['relay_token']
         marker = config['marker']
+        suffix = '/api/v1/registrations.php'
+        nested = url.path.endswith(suffix) and url.query == 'route=relay'
+        legacy = url.path.endswith('/relay_api.php') and not url.query
         if (url.scheme != 'https' or not url.hostname or url.username is not None
-                or url.query or url.fragment or not url.path.endswith('/relay_api.php')
+                or url.fragment or not (nested or legacy) or url.path.startswith('//')
                 or not re.fullmatch(r'[A-Za-z0-9_.-]+', marker)
                 or marker in ('.', '..') or '.php' in marker.lower()
                 or not re.fullmatch(r'[A-Za-z0-9._~+/=-]{16,512}', self.token)):
             raise ValueError()
         self.host, self.port = url.hostname, url.port
-        self.endpoint = url.path
-        self.static = url.path.rsplit('/', 1)[0] + '/' + marker
+        self.endpoint = url.path + ('?route=relay' if nested else '')
+        base = url.path[:-len(suffix)] if nested else url.path.rsplit('/', 1)[0]
+        self.static = base + '/' + marker
 
     def request(self, static=False, body=None):
         headers = {'Cache-Control': 'no-cache'}

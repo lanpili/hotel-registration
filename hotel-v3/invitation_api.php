@@ -40,7 +40,7 @@ $method = $_SERVER['REQUEST_METHOD'];
 if (!in_array($method, ['GET','POST'], true)) invitation_fail(405, 'method_not_allowed');
 if (!in_array($_SERVER['HTTPS'] ?? '', ['on','1'], true)) invitation_fail(403, 'https_required');
 if (!preg_match('/^Bearer ([A-Za-z0-9_-]{40,120})$/D',
-    $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '', $match)) {
+    (($_SERVER['HTTP_AUTHORIZATION'] ?? '') !== '' ? $_SERVER['HTTP_AUTHORIZATION'] : ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '')), $match)) {
     invitation_fail(401, 'unauthorized');
 }
 $write = $method === 'POST';

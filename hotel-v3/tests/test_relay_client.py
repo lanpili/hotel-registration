@@ -82,6 +82,15 @@ class RelayTest(unittest.TestCase):
         path.chmod(0o600)
         return path
 
+    def test_nested_endpoint(self):
+        path = self.config()
+        path.write_text(path.read_text().replace('relay_api.php','api/v1/registrations.php?route=relay'))
+        api = r.Relay(path)
+        self.assertEqual(api.static, '/sub/marker.txt')
+        self.assertEqual(api.endpoint, '/sub/api/v1/registrations.php?route=relay')
+        path.write_text(path.read_text().replace('route=relay','route=other'))
+        with self.assertRaises(ValueError): r.Relay(path)
+
     def test_transport(self):
         path = self.config()
         path.chmod(0o644)

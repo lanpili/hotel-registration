@@ -1,0 +1,1 @@
+{"zh":"消息中转改用支持认证头转发的 API 入口。保留旧地址。请更新接收客户端并重新复制接入说明，无需重发密钥。","ja":"認証ヘッダー転送対応の通知 API を追加。旧 URL も維持。受信クライアントを更新し、接続手順を再コピーしてください。キー再発行は不要です。","en":"Use the forwarded authorization path for relay pickup. Update the client and copy setup instructions again. Legacy endpoint retained; no key rotation needed."}

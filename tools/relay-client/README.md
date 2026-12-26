@@ -17,7 +17,7 @@ Use a private editor to put these three fields in `config.json`. Replace all exa
 
 ```json
 {
-  "api": "https://example.invalid/hotel/relay_api.php",
+  "api": "https://example.invalid/hotel/api/v1/registrations.php?route=relay",
   "marker": "relay-example.txt",
   "relay_token": "REPLACE_WITH_RELAY_ONLY_TOKEN"
 }

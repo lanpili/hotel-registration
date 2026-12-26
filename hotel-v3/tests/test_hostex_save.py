@@ -93,7 +93,7 @@ function hx_api($method,$path,$params=[]){
                     self.assertTrue(progress.is_checked())
                     page.locator('#module-bot #ai-copy').click()
                     self.assertEqual(page.evaluate('window.copied'),page.locator('#ai-brief').input_value())
-                    self.assertIn('relay_api.php',page.evaluate('window.copied'))
+                    self.assertIn('api/v1/registrations.php?route=relay',page.evaluate('window.copied'))
                     panel.locator('.hx-copy').click()
                     self.assertEqual(page.evaluate('window.copied'),panel.locator('.hx-command').input_value())
                     for key in ('message','variable'):

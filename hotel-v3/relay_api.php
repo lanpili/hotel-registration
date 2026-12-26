@@ -12,7 +12,7 @@ set_exception_handler(static fn(Throwable $e)=>relay_reply(503));
 if (!in_array($_SERVER['HTTPS']??'',['on','1'],true)) relay_reply(403);
 $method=$_SERVER['REQUEST_METHOD']??'';
 if (!in_array($method,['GET','POST'],true)) relay_reply(405);
-$authorization=$_SERVER['HTTP_AUTHORIZATION']??$_SERVER['REDIRECT_HTTP_AUTHORIZATION']??'';
+$authorization=(($_SERVER['HTTP_AUTHORIZATION'] ?? '') !== '' ? $_SERVER['HTTP_AUTHORIZATION'] : ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? ''));
 if (!preg_match('/^Bearer ([a-f0-9]{64})$/iD',$authorization,$matches)) relay_reply(401);
 require_once __DIR__.'/runtime_guard.php';
 require_once __DIR__.'/relay.php';

@@ -9,7 +9,8 @@ import sys
 import tempfile
 import zipfile
 
-BASES = [('3.1.8','5182f29560678fa745de84c8f046f90f933d8a80','2'),
+BASES = [('3.1.0','57e6c06e519f4530d94fc3c7a61571ffd040d4ae','2'),
+         ('3.1.8','5182f29560678fa745de84c8f046f90f933d8a80','2'),
          ('3.5.0','34cc4d43058b7d822089367d6a2845b2fd24d93f','3'),
          ('3.5.1','eca41dc9e5969695e61ece8879cffc958c7c02a1','3'),
          ('3.6.0','8ed8a1eaca2b43f458f1f010313afb4ca2b612f6','4'),
@@ -19,7 +20,8 @@ BASES = [('3.1.8','5182f29560678fa745de84c8f046f90f933d8a80','2'),
          ('3.7.3','d1f1fe62bf153d7ffa929a470f9d94c03c06f1fd','4'),
          ('3.7.4','a8964bb0ef2dd3ff9afd72458f6ccdd23aedb219','5'),
          ('4.0.0','9c69d5520fc14cb7708149f798b65e654e086c08','5'),
-         ('4.0.1','1c82d74c436363e8a9f495adfe9435308ea799cd','5')]
+         ('4.0.1','1c82d74c436363e8a9f495adfe9435308ea799cd','5'),
+         ('4.0.2','e78d3169bcf0afd298367d9eef9cc0ea174cd324','5')]
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1]).resolve()
 feed = json.loads((OUT / 'latest.json').read_text())

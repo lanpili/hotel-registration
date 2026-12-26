@@ -1,5 +1,14 @@
 <?php
 ini_set('display_errors','0');
+// Use the existing CGI Authorization forwarding path; each handler authenticates independently.
+if (array_key_exists('route', $_GET)) {
+    if ($_GET['route'] === 'relay') {
+        require dirname(__DIR__, 2).'/relay_api.php';
+        exit;
+    }
+    http_response_code(400);
+    exit;
+}
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 function fail_api(int $status,string $code):never {
@@ -11,7 +20,7 @@ set_exception_handler(fn(Throwable $e)=>fail_api(500,'internal_error'));
 set_error_handler(static function(){throw new RuntimeException('runtime');});
 if($_SERVER['REQUEST_METHOD']!=='GET')fail_api(405,'method_not_allowed');
 if(!in_array($_SERVER['HTTPS']??'',['on','1'],true))fail_api(403,'https_required');
-if(!preg_match('/^Bearer ([A-Za-z0-9_-]{40,120})$/D',$_SERVER['HTTP_AUTHORIZATION']??$_SERVER['REDIRECT_HTTP_AUTHORIZATION']??'',$match))fail_api(401,'unauthorized');
+if(!preg_match('/^Bearer ([A-Za-z0-9_-]{40,120})$/D',(($_SERVER['HTTP_AUTHORIZATION'] ?? '') !== '' ? $_SERVER['HTTP_AUTHORIZATION'] : ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '')),$match))fail_api(401,'unauthorized');
 date_default_timezone_set('Asia/Tokyo');
 $base=dirname(__DIR__,2);
 require $base.'/integration.php';
