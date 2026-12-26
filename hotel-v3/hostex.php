@@ -51,7 +51,10 @@ function hx_config(): array {
     if ($raw===false || strlen($raw)<29) throw new RuntimeException('hostex_config');
     $json=openssl_decrypt(substr($raw,28),'aes-256-gcm',hx_key($dir,false),OPENSSL_RAW_DATA,substr($raw,0,12),substr($raw,12,16));
     if ($json===false) throw new RuntimeException('hostex_config');
-    return json_decode($json,true,32,JSON_THROW_ON_ERROR)+['direct'=>false];
+    $config=json_decode($json,true,32,JSON_THROW_ON_ERROR)+['direct'=>false];
+    // Retired configurations stay inert until an explicit local disable.
+    if ($config['direct']) $config['enabled']=false;
+    return $config;
 }
 
 // Serialize all administration updates (including remote setup) under one lock.

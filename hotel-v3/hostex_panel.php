@@ -75,13 +75,6 @@ function hx_admin_action(string $action): void {
             case 'hostex_map':
                 $c['mapping']=hx_validate_mapping($_POST['mapping'],$c['properties']);
                 break;
-            case 'hostex_direct':
-                if (!$c['mapping']) throw new RuntimeException('hostex_empty');
-                $c['base_url']=hx_base_url($c['base_url']);
-                $c['properties']=hx_properties($c['token']);
-                if (!hx_validate_mapping($c['mapping'],$c['properties'])) throw new RuntimeException('hostex_empty');
-                $c['direct']=true;
-                break;
             case 'hostex_enable':
                 if (!hx_validate_mapping($c['mapping'],$c['properties'])) throw new RuntimeException('hostex_empty');
                 $url=hx_base_url($c['base_url']).'hostex_webhook.php';
@@ -153,15 +146,24 @@ function hostex_panel(): void {
     $active=hx_active_hotels();
     $locked=$c['direct'] || $c['enabled'] || $c['webhook_id'];
     ?>
-    <section class="card"><h3>Hostex · <?= $c['direct']?$tr('订单号直连已启用','予約番号リンク有効','Reservation code links enabled'):($c['enabled']?$tr('随机链接同步已启用','ランダムリンク同期が有効','Random link sync enabled'):$tr('已停用','無効','Disabled')) ?></h3>
+    <section class="card"><h3>Hostex · <?= $c['enabled']?$tr('随机链接同步已启用','ランダムリンク同期が有効','Random link sync enabled'):$tr('已停用','無効','Disabled') ?></h3>
     <?php if (isset($_SESSION['hx_error'])): ?>
     <p role="alert"><?= $tr(...$_SESSION['hx_error']) ?></p>
     <?php unset($_SESSION['hx_error']); endif; ?>
     <?php if ($c['enabled']): ?>
+    <label><?= $tr('复制到 Hostex 消息模板','Hostex のメッセージテンプレートにコピー','Copy into your Hostex message template') ?>
+    <input type="text" readonly value="{{cf.registration_link}}"></label>
+    <p class="help"><?= $tr('请设置 cron 每分钟运行一次','cron で毎分実行してください：','Use cron to run this command every minute:') ?> <code>php hostex_worker.php</code></p>
     <?= $form ?><button name="action" value="hostex_sync_now"><?= $tr('立即同步','今すぐ同期','Sync now') ?></button></form>
     <?php try {
         $health=hx_health();
+        $worker=(int)($health['last_worker']??0);
         $stamp=static fn($time)=>$time?date('Y-m-d H:i:s T',(int)$time):'—'; ?>
+    <p class="help"><?= $tr('CLI 上次运行','CLI 最終実行','Last CLI worker run') ?>: <?= $worker?$stamp($worker):$tr('未知','不明','Unknown') ?><br>
+    <?= $tr('运行时间不代表同步成功。','実行時刻は同期の成功を示すものではありません。','A worker run does not confirm successful sync.') ?></p>
+    <?php if (!$worker || $worker<time()-300): ?>
+    <p role="alert"><?= $tr('最近 5 分钟没有运行记录，请检查 cron。','直近 5 分間に実行記録がありません。cron を確認してください。','No worker run recorded in the last 5 minutes. Check cron.') ?></p>
+    <?php endif; ?>
     <p class="help"><?= $tr('成功','成功','Succeeded') ?>: <?= (int)$health['succeeded'] ?> · <?= $tr('待同步','処理待ち','Pending') ?>: <?= (int)$health['pending'] ?> · <?= $tr('失败','失敗','Failed') ?>: <?= (int)$health['failed'] ?> · <?= $tr('核对失败','照合失敗','Scan failures') ?>: <?= (int)$health['scan_failures'] ?></p>
     <p class="help"><?= $tr('上次核对','最終照合','Last scan') ?>: <?= $stamp($health['last_scan']) ?> <?= $health['scanning']?$tr('核对中','照合中','Scanning'):'' ?><br>
     <?= $tr('上次成功','前回の成功','Last success') ?>: <?= $stamp($health['last_success']) ?><br>
@@ -195,21 +197,12 @@ function hostex_panel(): void {
     <?php endif; ?>
     <?php if ($locked || $c['mapping']): ?>
     <?= $form ?>
-    <?php if ($c['direct'] || !$locked): ?>
-    <p class="help"><?= $tr(
-        '订单号不是密钥，知道或猜到订单号的人可能打开登记页。直连依赖 Hostex API 实时查询，退房日日本时间 11:00 失效。尚未验证 Hostex 是否会替换模板变量，请先试发并核对实际链接。',
-        '予約番号は秘密鍵ではありません。番号を知っている人や推測した人も登録画面を開ける可能性があります。毎回 Hostex API への照会が必要で、チェックアウト日の日本時間 11:00 に失効します。変数の置換は未確認です。テスト送信して実際のリンクを確認してください。',
-        'Reservation codes are not secret. Anyone who knows or guesses a code may open the registration page. Direct links require a live Hostex API lookup and expire at 11:00 JST on checkout day. Template substitution is unverified. Send a test message and check the resulting link first.'
-    ) ?></p>
-    <?php endif; ?>
     <?php if ($c['direct']): ?>
-    <label><?= $tr('复制消息模板链接','メッセージ用リンクをコピー','Copy this link into your message template') ?>
-    <input type="text" readonly value="<?= e($c['base_url']) ?>?o={{reservation_code}}"></label>
-    <button name="action" value="hostex_disable"><?= $tr('停用订单号直连','予約番号リンクを無効にする','Disable reservation code links') ?></button>
+    <p><?= $tr('旧模式已停用。请先清除本地标记，再检查设置并手动启用随机链接。','旧モードは無効です。ローカルのフラグを解除し、設定を確認してからランダムリンクを有効にしてください。','The old mode is disabled. Clear the local flag and review settings before enabling random links.') ?></p>
+    <button name="action" value="hostex_disable"><?= $tr('清除本地标记','ローカルフラグを解除','Clear local flag') ?></button>
     <?php elseif ($locked): ?>
     <button name="action" value="hostex_disable"><?= $c['enabled']?$tr('停用并删除本系统创建的 Webhook','無効化して本システムの Webhook を削除','Disable and remove this installation’s webhook'):$tr('重试删除 Webhook','Webhook 削除を再試行','Retry webhook removal') ?></button>
     <?php else: ?>
-    <button name="action" value="hostex_direct"><?= $tr('启用订单号直连（只读）','予約番号リンクを有効にする（読み取り専用）','Enable reservation code links (read only)') ?></button>
     <button name="action" value="hostex_enable"><?= $tr('启用已保存的映射并创建 Webhook','保存済みの対応で有効化し Webhook を作成','Enable saved mappings and create webhook') ?></button>
     <?php endif; ?></form>
     <?php endif; ?></section>

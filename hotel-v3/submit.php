@@ -25,7 +25,7 @@ try {
     $requestKey=input($_POST,'reference',32);
     $issuedAtValue=input($_POST,'form_issued_at',12);
     $signature=input($_POST,'form_signature',64);
-    if(!ctype_digit($issuedAtValue)||!valid_registration_form_token($requestKey,(int)$hotel['id'],(int)$issuedAtValue,$signature,null,$invitation,$isDirect?$linkCode:null))throw new RuntimeException(t('页面已失效，请刷新后重试。'));
+    if(!ctype_digit($issuedAtValue)||!valid_registration_form_token($requestKey,(int)$hotel['id'],(int)$issuedAtValue,$signature,null,$invitation))throw new RuntimeException(t('页面已失效，请刷新后重试。'));
     $invitationId=$invitation['id']??null;
     $existing=registration_by_key($requestKey);
     if(($_POST['action']??'')==='status'){

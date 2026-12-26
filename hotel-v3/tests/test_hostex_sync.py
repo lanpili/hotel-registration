@@ -123,6 +123,22 @@ class Sync(test_guest.Site):
         self.addCleanup(q.close)
         return q
 
+    def test_priority_over_scan_backlog(self):
+        self.worker()
+        (self.root/'remote').write_text(json.dumps([dict(self.order,reservation_code='OTHER',stay_code='B'),self.order]))
+        q=self.queue()
+        q.executescript("delete from jobs;insert into jobs(stay,reservation,due) values('S1','X',0),('S2','Y',0),('S3','Z',0);")
+        (self.root/'field').unlink(missing_ok=True)
+        self.assertEqual(self.hook(codes={'reservation_code':'A'}),200)
+        self.assertTrue((self.root/'field').exists())
+        self.assertEqual(q.execute('select sum(attempts) from jobs').fetchone()[0],0)
+
+    def test_cli_heartbeat(self):
+        self.assertEqual(self.hook(),200)
+        q=self.queue()
+        self.assertEqual(q.execute('select last_worker from worker_health').fetchone()[0],0)
+        self.assertGreater(self.worker()['last_worker'],0)
+
     def test_recovery(self):
         (self.root/'stale').touch()
         self.assertEqual(self.hook(),200)

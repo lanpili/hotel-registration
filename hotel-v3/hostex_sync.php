@@ -22,7 +22,13 @@ function hx_queue(): SQLite3 {
         INSERT OR IGNORE INTO scan(id) VALUES(1);
         CREATE TABLE IF NOT EXISTS scan_progress (id INTEGER PRIMARY KEY, first_day TEXT DEFAULT '',
             horizon TEXT DEFAULT '', succeeded INTEGER DEFAULT 0, scan_error TEXT DEFAULT '', job_error TEXT DEFAULT '');
-        INSERT OR IGNORE INTO scan_progress(id) VALUES(1)");
+        INSERT OR IGNORE INTO scan_progress(id) VALUES(1);
+        CREATE TABLE IF NOT EXISTS worker_health(id INTEGER PRIMARY KEY,last_worker INTEGER DEFAULT 0);
+        INSERT OR IGNORE INTO worker_health(id) VALUES(1);
+        CREATE TABLE IF NOT EXISTS webhook_priority(stay TEXT PRIMARY KEY);
+        CREATE TRIGGER IF NOT EXISTS jobs_cleanup AFTER DELETE ON jobs BEGIN
+            DELETE FROM webhook_priority WHERE stay=OLD.stay;
+        END");
     return $q = $store;
 }
 
@@ -60,6 +66,7 @@ function hx_receive(array $event): bool {
         hx_exec("INSERT INTO jobs(stay,reservation,due) VALUES(:stay,:reservation,:now)
             ON CONFLICT(stay) DO UPDATE SET reservation=excluded.reservation, generation=generation+1,
             due=excluded.due, attempts=0, state='pending'", compact('stay','reservation')+['now'=>time()]);
+        hx_exec('INSERT OR IGNORE INTO webhook_priority(stay) VALUES(:stay)',compact('stay'));
         $q->exec('COMMIT');
         return true;
     } catch (Throwable $e) {
@@ -234,7 +241,9 @@ function hx_run(int $limit, bool $scan=false, bool $manual=false): void {
             }
         }
         for ($i=0; $i<$limit && time()<$deadline; ++$i) {
-            $job = $q->querySingle("SELECT * FROM jobs WHERE state='pending' AND due<=".time()." ORDER BY due,rowid LIMIT 1",true);
+            // Every fourth slot preserves progress for older work during event bursts.
+            $priority = $i%4===3 ? '' : '(stay IN (SELECT stay FROM webhook_priority)) DESC,';
+            $job = $q->querySingle("SELECT * FROM jobs WHERE state='pending' AND due<=".time()." ORDER BY {$priority}due,rowid LIMIT 1",true);
             if (!$job) break;
             $key = ['stay'=>$job['stay'],'generation'=>$job['generation']];
             try {
@@ -332,7 +341,7 @@ function hx_scan(array $config): bool {
 
 function hx_health(): array {
     $q = hx_queue();
-    $health = $q->querySingle("SELECT last_scan,last_success,failures AS scan_failures,
+    $health = $q->querySingle("SELECT last_scan,last_success,failures AS scan_failures, (SELECT last_worker FROM worker_health WHERE id=1) AS last_worker,
         succeeded,first_day<>'' AS scanning,
         coalesce(nullif(scan_error,''),CASE WHEN EXISTS(SELECT 1 FROM jobs WHERE attempts>0)
             THEN job_error ELSE '' END) AS last_error,

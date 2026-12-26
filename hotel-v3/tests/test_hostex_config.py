@@ -73,31 +73,32 @@ def test_admin():
     ''')
 
 
-def test_direct():
+def test_retired_direct():
     run_php(r'''
     $calls=[];
     function curl_exec($ch){
         global $calls,$options;$calls[]=$options[CURLOPT_CUSTOMREQUEST];
-        return '{"error_code":200,"data":{"properties":[{"id":78,"title":"Sun"}]}}';
+        return '{"error_code":200,"data":{"id":47,"secret_token":"mock-secret"}}';
     }
-    $_POST=['token'=>'mock-token','base_url'=>'https://good.example/sub'];hostex_admin('hostex_save');
-    rejects(fn()=>hostex_admin('hostex_direct'));
-    $_POST=['mapping'=>[78=>'1']];hostex_admin('hostex_map');$saved=hx_config();
-    foreach([['enabled'=>true],['webhook_id'=>47],['mapping'=>[78=>2]],['token'=>''],['base_url'=>'']] as $bad){
-        hx_store($bad+$saved);rejects(fn()=>hostex_admin('hostex_direct'));check(!hx_config()['direct']);
+    $saved=['mapping'=>[78=>1],'properties'=>[78=>'Sun'],'token'=>'mock-token','base_url'=>'https://good.example/']+hx_config();
+    hx_store($saved);rejects(fn()=>hostex_admin('hostex_direct'));
+    foreach([false,true] as $enabled){
+        hx_store(array_replace($saved,['direct'=>true,'enabled'=>$enabled]));
+        $file=hx_dir(false).'/config.enc';$raw=file_get_contents($file);
+        check(!hx_config()['enabled'] && hx_config()['direct']);
+        foreach(['hostex_enable','hostex_sync_now','hostex_save','hostex_map'] as $action)rejects(fn()=>hostex_admin($action));
+        foreach(['zh','ja','en'] as $lang){
+            ob_start();hostex_panel();$html=ob_get_clean();
+            check(str_contains($html,'hostex_disable'));
+            foreach(['reservation_code','mock-token','hostex_enable','hostex_sync_now','hostex_direct'] as $text)check(!str_contains($html,$text));
+        }
+        check(file_get_contents($file)===$raw);
+        hostex_admin('hostex_disable');check(hx_config()===$saved && !$calls);
     }
-    hx_store($saved);$status=401;rejects(fn()=>hostex_admin('hostex_direct'));check(hx_config()===$saved);
-    $status=200;hostex_admin('hostex_direct');$c=hx_config();check($c['direct']&&!$c['enabled']&&!$c['webhook_id']&&!$c['secret']);
-    hx_api('GET','reservations');check(array_unique($calls)===['GET']);$before=$calls;
-    foreach(['hostex_enable','hostex_sync_now','hostex_save','hostex_map'] as $action)rejects(fn()=>hostex_admin($action));
-    $_SERVER['HTTP_HOST']='fake.example';
-    foreach(['zh'=>'订单号','ja'=>'予約番号','en'=>'Reservation code'] as $lang=>$label){
-        ob_start();hostex_panel();$html=ob_get_clean();
-        foreach([$label,'11:00','API','readonly','https://good.example/sub/?o={{reservation_code}}','hostex_disable'] as $text)check(str_contains($html,$text));
-        foreach(['fake.example','mock-token','hostex_save','hostex_enable','hostex_map','hostex_sync_now','hostex_direct'] as $text)check(!str_contains($html,$text));
-    }
-    check(hx_config()===$c);$status=503;hostex_admin('hostex_disable');check(hx_config()===$saved&&$calls===$before);
-    ob_start();hostex_panel();$html=ob_get_clean();check(str_contains($html,'value="hostex_direct"'));
+    ob_start();hostex_panel();$html=ob_get_clean();
+    check(!str_contains($html,'hostex_direct') && str_contains($html,'hostex_enable'));
+    $_POST=['mapping'=>[78=>'1']];hostex_admin('hostex_map');hostex_admin('hostex_enable');
+    check(hx_config()['enabled'] && $calls===['POST']);
     ''')
 
 
@@ -129,14 +130,18 @@ def test_manual_sync():
     run_php(r'''
     function panel(){ob_start();hostex_panel();return ob_get_clean();}
     function hx_manual_sync(){global $runs,$error;$runs++;if($error)throw new RuntimeException($error);}
-    function hx_health(){return ['pending'=>3,'failed'=>2,'scan_failures'=>1,'last_scan'=>1,'last_webhook'=>2,'last_success'=>3,'succeeded'=>17,'scanning'=>true,'last_error'=>$GLOBALS['reason']];}
+    function hx_health(){return ['last_worker'=>$GLOBALS['worker']??0,'pending'=>3,'failed'=>2,'scan_failures'=>1,'last_scan'=>1,'last_webhook'=>2,'last_success'=>3,'succeeded'=>17,'scanning'=>true,'last_error'=>$GLOBALS['reason']];}
     $runs=0;$error='';$reason='hostex_http_401';
     check(!str_contains(panel(),'hostex_sync_now'));rejects(fn()=>hostex_admin('hostex_sync_now'));check(!$runs);
     $c=hx_config();$c['enabled']=true;hx_store($c);
     foreach(['zh'=>'立即同步','ja'=>'今すぐ同期','en'=>'Sync now'] as $lang=>$label){
-        $html=panel();check(str_contains($html,$label)&&str_contains($html,'401')&&str_contains($html,'17'));
+        $html=panel();check(str_contains($html,'hostex_worker.php') && str_contains($html,'{{cf.registration_link}}'));check(str_contains($html,$label)&&str_contains($html,'401')&&str_contains($html,'17'));
         check(preg_match('~<form [^>]*><input name="csrf">\s*<button [^>]*value="hostex_sync_now"~',$html));
     }
+    check(str_contains($html,'readonly value="{{cf.registration_link}}"') && str_contains($html,'every minute'));
+    check(str_contains($html,'Check cron'));
+    $worker=time()-301;check(str_contains(panel(),'Check cron'));
+    $worker=time();$html=panel();check(!str_contains($html,'Check cron') && str_contains($html,date('Y-m-d H:i:s T',$worker)));
     $lock=fopen(hx_dir(true).'/admin.lock','c');flock($lock,LOCK_EX);
     hostex_admin('hostex_sync_now');check($runs===1);fclose($lock);
     $reason='private details';$error='hostex_http_400';rejects(fn()=>hostex_admin('hostex_sync_now'));
@@ -151,7 +156,7 @@ def test_manual_sync():
 
 
 if __name__ == '__main__':
-    test_direct()
+    test_retired_direct()
     test_manual_sync()
     test_api_status()
     test_prefill()
