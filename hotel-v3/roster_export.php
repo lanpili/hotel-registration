@@ -116,7 +116,7 @@ $meta=[['宿泊者名簿（保健所確認用）'],['施設名称',$hotel['name'
 try{
     if(!roster_date($start)||!roster_date($end)||$start>$end)throw new RuntimeException(rt('请选择有效的起止日期。'));
     $result=roster_export_rows($start,$end,$hotelId);
-    if(($_GET['format']??null)==='xlsx'){send_roster_xlsx(array_merge($meta,[$columns],array_column($result,'cells')),$start,$end);exit;}
+    if(($_GET['format']??null)==='xlsx'){desk_log('roster_xlsx',$hotelId);send_roster_xlsx(array_merge($meta,[$columns],array_column($result,'cells')),$start,$end);exit;}
 }catch(Throwable $err){$error=$err instanceof RuntimeException?$err->getMessage():t('保存失败，请稍后重试。');}
 $incomplete=count(array_filter($result,static fn($entry)=>$entry['issues']!==[]));
 head('宿泊者名簿',true);

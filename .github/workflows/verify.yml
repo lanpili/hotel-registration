@@ -1,0 +1,43 @@
+name: Registration checks
+on:
+  push:
+    branches: [main, 'feat/**', 'fix/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      NO_PROXY: 'localhost,127.0.0.1,receiver.test'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install test runtimes
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y php8.3-cli php8.3-sqlite3 php8.3-zip php8.3-curl php8.3-mbstring php8.3-xml php8.3-gd python3-cryptography python3-requests
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -s /usr/bin/php8.3 "$RUNNER_TEMP/bin/php"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Lint and test isolated fixtures
+        run: |
+          set -euo pipefail
+          php -v
+          git ls-files -z '*.php' | xargs -0 -n1 php -l
+          git ls-files -z '*.js' | xargs -0 -n1 node --check
+          /usr/bin/python3 -m unittest discover -s hotel-v3/tests -v
+          /usr/bin/python3 hotel-v3/tests/secret_dir.py
+          /usr/bin/python3 hotel-v3/tests/token_delete.py
+          php hotel-v3/tests/targets.php
+          /usr/bin/python3 hotel-v3/tests/run.py
+      - name: Package and install with previous updater
+        run: |
+          php tools/build-release-v3.php "$RUNNER_TEMP/bundle"
+          /usr/bin/python3 tools/test-upgrade.py "$RUNNER_TEMP"/bundle/online-v3-*

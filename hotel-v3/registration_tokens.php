@@ -30,3 +30,20 @@ function valid_registration_form_token(string $reference,int $hotelId,int $issue
     if($issuedAt<1||$issuedAt>$now+300||$issuedAt<$now-86400)return false;
     return hash_equals(registration_form_signature($reference,$hotelId,$issuedAt),$signature);
 }
+// Only normalized values that are actually persisted enter the fingerprint. Keep file
+// order and guest ownership; never include PHP temporary paths or the UI language.
+function registration_submission_hash(int $hotelId, string $arrival, string $departure, string $remarks, array $guests, array $uploads): string {
+    $documents = [];
+    foreach ($uploads as $index => $files) {
+        foreach ($files as $file) {
+            $digest = hash_file('sha256', $file['tmp']);
+            if ($digest === false) throw new RuntimeException(t('上传失败，请重新选择文件。'));
+            $documents[] = [$index, $file['name'], $file['mime'], $digest];
+        }
+    }
+    return hash('sha256', json_encode([$hotelId, $arrival, $departure, $remarks, $guests, $documents], JSON_THROW_ON_ERROR));
+}
+
+function registration_by_key(string $key): ?array {
+    return rows('SELECT reference, hotel_id, deleted_at, submission_hash FROM bookings WHERE request_key=:key OR (request_key IS NULL AND reference=:key)', ['key'=>$key])[0] ?? null;
+}

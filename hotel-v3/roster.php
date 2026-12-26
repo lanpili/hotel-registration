@@ -1,6 +1,7 @@
 <?php
 function rt(string $zh): string {
     global $lang;
+    if(($local=guest_locale($zh))!==null)return $local;
     $map=[
       '住宿者名簿'=>['宿泊者名簿','Guest register'],
       '保健所检查版'=>['保健所確認用','Public health inspection'],

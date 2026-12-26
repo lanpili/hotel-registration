@@ -1,99 +1,304 @@
 <?php
-function make_backup(): string {
-    global $db;
-    if(!class_exists('ZipArchive'))throw new RuntimeException(t('请稍后再试。').' (PHP ZIP extension)');
-    $zipPath=tempnam(PRIVATE_DIR,'backup-');$snapshot=tempnam(PRIVATE_DIR,'snapshot-');$locked=false;
-    try{
-        $db->exec('BEGIN IMMEDIATE');$locked=true;
-        $dest=new SQLite3($snapshot);$source=new SQLite3(DB_FILE,SQLITE3_OPEN_READONLY);
-        try{if(!$source->backup($dest))throw new RuntimeException(t('保存失败，请稍后重试。'));}
-        finally{$source->close();$dest->close();}
-        $zip=new ZipArchive();
-        if($zip->open($zipPath,ZipArchive::OVERWRITE)!==true)throw new RuntimeException(t('保存失败，请稍后重试。'));
-        $zip->addFile($snapshot,'hotel.sqlite');
-        foreach(rows('SELECT f.stored_name,g.booking_id,b.hotel_id,h.folder_key FROM files f JOIN guests g ON g.id=f.guest_id JOIN bookings b ON b.id=g.booking_id JOIN hotels h ON h.id=b.hotel_id') as $file){
-            $path=guest_file_path((string)$file['stored_name'],(int)$file['booking_id']);
-            if(!is_file($path))throw new RuntimeException(t('上传失败，请重新选择文件。').' (missing backup file)');
-            $folder=preg_replace('/[^\p{L}\p{N}_-]/u','-',(string)$file['folder_key']);
-            $zip->addFile($path,'files/'.(int)$file['hotel_id'].'/'.$folder.'/'.$file['stored_name']);
-        }
-        $schemaVersion=(int)$db->querySingle("SELECT value FROM app_meta WHERE key='schema_version'");
-        $zip->addFromString('manifest.json',json_encode(['application'=>APP_APPLICATION,'format'=>3,'schema_version'=>$schemaVersion,'created_at'=>date('c')],JSON_UNESCAPED_UNICODE));
-        if(!$zip->close())throw new RuntimeException(t('保存失败，请稍后重试。'));
-        $db->exec('COMMIT');$locked=false;unlink($snapshot);return $zipPath;
-    }catch(Throwable $error){if($locked)$db->exec('ROLLBACK');foreach([$zipPath,$snapshot] as $path)if(is_file($path))unlink($path);throw $error;}
+declare(strict_types=1);
+
+require_once __DIR__.'/uploads.php';
+require_once __DIR__.'/backup_crypto.php';
+require_once __DIR__.'/backup_transfer.php';
+require_once __DIR__.'/backup_panel.php';
+
+const BACKUP_MIB = 1048576;
+const BACKUP_TOTAL = 512 * BACKUP_MIB;
+const BACKUP_DB = 64 * BACKUP_MIB;
+const BACKUP_DOCUMENT = 10 * BACKUP_MIB;
+const BACKUP_MAX_FILES = 50000;
+// Allow for ZIP headers, incompressible data and the optional encrypted envelope.
+const BACKUP_TRANSPORT = 544 * BACKUP_MIB;
+const BACKUP_DOCUMENTS = 'SELECT f.stored_name,f.size,b.hotel_id,h.folder_key FROM files f
+    JOIN guests g ON g.id=f.guest_id JOIN bookings b ON b.id=g.booking_id JOIN hotels h ON h.id=b.hotel_id';
+
+function backup_text(string $zh,string $ja,string $en): string {
+    global $lang;
+    return match($lang){'ja'=>$ja,'en'=>$en,default=>$zh};
+}
+function backup_invalid(): RuntimeException { return new RuntimeException(t('输入内容过长或格式错误。')); }
+function backup_failure(): RuntimeException { return new RuntimeException(t('保存失败，请稍后重试。')); }
+function backup_temp(): string {
+    $path=@tempnam(PRIVATE_DIR,'bk-');
+    if(!$path)throw backup_failure();
+    if(dirname($path)!==realpath(PRIVATE_DIR)||!chmod($path,0600)){
+        unlink($path);
+        throw backup_failure();
+    }
+    return $path;
+}
+function backup_paths(array $file): array {
+    $folder=preg_replace('/[^\p{L}\p{N}_-]/u','-',(string)$file['folder_key']);
+    $name=$file['stored_name'];
+    if(!$folder && $folder!=='0'||strlen($folder)>255||!is_string($name)||
+        !preg_match('/\A\d{8}-\d{6}-[a-f0-9]{32}\.(jpg|png|webp|pdf)\z/',$name)||
+        !is_int($file['size'])||$file['size']<1||$file['size']>BACKUP_DOCUMENT||$file['hotel_id']<1)throw backup_invalid();
+    $dir=FILE_DIR.'/'.$folder;
+    if(is_link(FILE_DIR)||is_link($dir)||is_link($dir.'/'.$name))throw backup_invalid();
+    return ['files/'.$file['hotel_id'].'/'.$folder.'/'.$name,$dir.'/'.$name];
 }
 
-function restore_backup(array $upload): void {
+function backup_upload_limit(): int {
+    if(!ini_get('file_uploads')||(int)ini_get('max_file_uploads')<1)return 0;
+    $post=ini_bytes((string)ini_get('post_max_size'));
+    $upload=ini_bytes((string)ini_get('upload_max_filesize'));
+    // Each request carries one file plus CSRF, form fields and multipart headers.
+    return min(BACKUP_TRANSPORT,$upload>0?$upload:BACKUP_TRANSPORT,$post>0?max(0,$post-16384):BACKUP_TRANSPORT);
+}
+function backup_manifest(): string {
+    return json_encode(['application'=>APP_APPLICATION,'format'=>3,'schema_version'=>APP_SCHEMA_VERSION,'created_at'=>date('c')],JSON_THROW_ON_ERROR);
+}
+function backup_capacity(): array {
     global $db;
-    if(($upload['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK||!is_uploaded_file($upload['tmp_name']??''))throw new RuntimeException(t('上传失败，请重新选择文件。'));
-    $zip=new ZipArchive();if($zip->open($upload['tmp_name'])!==true)throw new RuntimeException(t('输入内容过长或格式错误。'));
-    $snapshot=tempnam(PRIVATE_DIR,'restore-');$newFiles=[];$attached=false;$transaction=false;
+    $bytes=$db->querySingle('PRAGMA page_count')*$db->querySingle('PRAGMA page_size');
+    $docs=$db->querySingle('SELECT COUNT(*) n,COALESCE(SUM(size),0) bytes,MIN(size) smallest,MAX(size) largest FROM files',true);
+    $total=$bytes+$docs['bytes']+strlen(backup_manifest());
+    $free=@disk_free_space(PRIVATE_DIR);
+    $needed=$total+$bytes+1024*$docs['n']+16*BACKUP_MIB;
+    $ok=$total<=BACKUP_TOTAL&&$bytes<=BACKUP_DB&&$docs['n']<=BACKUP_MAX_FILES&&
+        (!$docs['n']||($docs['smallest']>=1&&$docs['largest']<=BACKUP_DOCUMENT))&&($free===false||$free>=$needed);
+    $warn=!$ok||$total>=BACKUP_TOTAL*.8||$bytes>=BACKUP_DB*.8||$docs['n']>=BACKUP_MAX_FILES*.8||$free===false||$free<2*$needed;
+    return ['db'=>$bytes,'total'=>$total,'files'=>$docs['n'],'upload'=>backup_upload_limit(),'free'=>$free,
+        'needed'=>$needed,'ok'=>$ok,'warn'=>$warn];
+}
+function backup_limit_error(): RuntimeException {
+    return new RuntimeException(backup_text('超出备份上限或磁盘空间不足。请检查容量。','バックアップ上限を超えたか、空き容量が不足しています。','Backup limit exceeded or insufficient disk space. Check capacity.'));
+}
+
+function make_backup(): string {
+    global $db;
+    $db->exec('BEGIN IMMEDIATE');
     try{
-        $manifest=json_decode($zip->getFromName('manifest.json')?:'',true);
-        if(!is_array($manifest))throw new RuntimeException(t('输入内容过长或格式错误。'));
-        $backupSchemaVersion=$manifest['schema_version']??null;
-        if(($manifest['application']??null)!==APP_APPLICATION||($manifest['format']??null)!==3||!is_int($backupSchemaVersion)||$backupSchemaVersion<1||$backupSchemaVersion>APP_SCHEMA_VERSION)throw new RuntimeException(t('输入内容过长或格式错误。'));
-        $size=0;
-        for($i=0;$i<$zip->numFiles;$i++){
-            $stat=$zip->statIndex($i);$size+=$stat['size'];$name=$stat['name'];
-            if(($name==='hotel.sqlite'&&$stat['size']>64*1024*1024)||($name==='manifest.json'&&$stat['size']>1024*1024)||(str_starts_with($name,'files/')&&$stat['size']>10*1024*1024))throw new RuntimeException(t('输入内容过长或格式错误。'));
-            if($size>512*1024*1024||!preg_match('~^(hotel\.sqlite|manifest\.json|files/\d+/[\p{L}\p{N}_-]+/\d{8}-\d{6}-[a-f0-9]{32}\.(jpg|png|webp|pdf))$~u',$name))throw new RuntimeException(t('输入内容过长或格式错误。'));
-        }
-        $data=$zip->getFromName('hotel.sqlite');
-        if(!$data||substr($data,0,16)!=="SQLite format 3\0"||file_put_contents($snapshot,$data)!==strlen($data))throw new RuntimeException(t('输入内容过长或格式错误。'));
-        $check=new SQLite3($snapshot);$check->enableExceptions(true);$check->exec('PRAGMA foreign_keys=ON');
-        if($check->querySingle('PRAGMA integrity_check')!=='ok'||$check->query('PRAGMA foreign_key_check')->fetchArray())throw new RuntimeException(t('输入内容过长或格式错误。'));
-        if((int)$check->querySingle("SELECT COUNT(*) FROM app_meta WHERE key='application' AND value='".APP_APPLICATION."'")!==1||(int)$check->querySingle("SELECT COUNT(*) FROM app_meta WHERE key='schema_version' AND value='".$backupSchemaVersion."'")!==1)throw new RuntimeException(t('输入内容过长或格式错误。'));
-        if($backupSchemaVersion<APP_SCHEMA_VERSION){
-            try{
-                $steps=v3_schema_migrations();
-                validate_v3_migration_path($backupSchemaVersion,APP_SCHEMA_VERSION,$steps);
-                run_v3_schema_migrations($check,$backupSchemaVersion,APP_SCHEMA_VERSION,$steps);
-            }catch(Throwable $error){throw new RuntimeException(t('输入内容过长或格式错误。'));}
-            if($check->querySingle('PRAGMA integrity_check')!=='ok'||$check->query('PRAGMA foreign_key_check')->fetchArray())throw new RuntimeException(t('输入内容过长或格式错误。'));
-        }
-        $tables=['app_meta','settings','admins','hotels','bookings','guests','files','login_throttle','reference_counters','integration_tokens','integration_settings','integration_outbox','integration_revisions','integration_rate','integration_changes'];
-        $tableRows=$check->query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");$backupTables=[];
-        while($table=$tableRows->fetchArray(SQLITE3_ASSOC))$backupTables[]=$table['name'];
-        $expectedTables=$tables;sort($expectedTables);
-        if($backupTables!==$expectedTables)throw new RuntimeException(t('输入内容过长或格式错误。'));
-        $projections=[];$restoreTables=['settings','admins','hotels','bookings','guests','files','integration_tokens','integration_settings','integration_outbox','integration_revisions','integration_rate','integration_changes'];
-        foreach($restoreTables as $table){
-            $expected=array_column(rows('PRAGMA table_info('.$table.')'),'name');$columns=[];$result=$check->query('PRAGMA table_info('.$table.')');
-            while($column=$result->fetchArray(SQLITE3_ASSOC))$columns[]=$column['name'];
-            if($columns!==$expected)throw new RuntimeException(t('输入内容过长或格式错误。'));
-            $projections[$table]=implode(',',$expected);
-        }
-        if((int)$check->querySingle('SELECT COUNT(*) FROM admins')<1)throw new RuntimeException(t('输入内容过长或格式错误。'));
-        $counterRows=[];$counters=$check->query('SELECT day,last_number FROM reference_counters');
-        while($counter=$counters->fetchArray(SQLITE3_ASSOC)){
-            if(!preg_match('/\A\d{8}\z/',(string)$counter['day'])||!is_int($counter['last_number'])||$counter['last_number']<0)throw new RuntimeException(t('输入内容过长或格式错误。'));
-            $counterRows[]=$counter;
-        }
-        $folderByHotel=[];$hotelRows=$check->query('SELECT id,folder_key FROM hotels');
-        while($hotel=$hotelRows->fetchArray(SQLITE3_ASSOC))$folderByHotel[(int)$hotel['id']]=preg_replace('/[^\p{L}\p{N}_-]/u','-',(string)$hotel['folder_key']);
-        $files=$check->query('SELECT f.stored_name,f.size,b.hotel_id FROM files f JOIN guests g ON g.id=f.guest_id JOIN bookings b ON b.id=g.booking_id');
+        $path=backup_locked();
+        $db->exec('COMMIT');
+        return $path;
+    }catch(Throwable $error){
+        if(isset($path))unlink($path);
+        $db->exec('ROLLBACK');
+        throw $error;
+    }
+}
+
+// Hold the writer lock until libzip has finished reading the documents.
+function backup_locked(): string {
+    global $db;
+    if(!class_exists('ZipArchive'))throw new RuntimeException(t('请稍后再试。').' (PHP ZIP extension)');
+    $capacity=backup_capacity();
+    if(!$capacity['ok'])throw backup_limit_error();
+    $zipPath=backup_temp();
+    try{
+        $snapshot=backup_temp();
+        $dest=new SQLite3($snapshot);
+        $source=new SQLite3(DB_FILE,SQLITE3_OPEN_READONLY);
+        try{if(!$source->backup($dest))throw backup_failure();}
+        finally{$source->close();$dest->close();}
+        if(filesize($snapshot)!==$capacity['db'])throw backup_limit_error();
+        $zip=new ZipArchive();
+        if($zip->open($zipPath,ZipArchive::OVERWRITE)!==true||!$zip->addFile($snapshot,'hotel.sqlite'))throw backup_failure();
+        $files=$db->query(BACKUP_DOCUMENTS);
         while($file=$files->fetchArray(SQLITE3_ASSOC)){
-            $name=(string)$file['stored_name'];$hotelId=(int)$file['hotel_id'];$folder=$folderByHotel[$hotelId]??null;
-            if($folder===null||!preg_match('/\A\d{8}-\d{6}-[a-f0-9]{32}\.(jpg|png|webp|pdf)\z/',$name))throw new RuntimeException(t('输入内容过长或格式错误。'));
-            $contents=$zip->getFromName('files/'.$hotelId.'/'.$folder.'/'.$name);
-            if($contents===false||strlen($contents)!==(int)$file['size'])throw new RuntimeException(t('输入内容过长或格式错误。'));
-            $target=FILE_DIR.'/'.$folder.'/'.$name;
-            if(!is_dir(dirname($target))&&!mkdir(dirname($target),0700,true))throw new RuntimeException(t('保存失败，请稍后重试。'));
-            if(!is_file($target)){if(file_put_contents($target,$contents)!==strlen($contents))throw new RuntimeException(t('保存失败，请稍后重试。'));$newFiles[]=$target;}
-            elseif(hash_file('sha256',$target)!==hash('sha256',$contents))throw new RuntimeException(t('输入内容过长或格式错误。'));
+            [$entry,$path]=backup_paths($file);
+            if(!is_file($path)||filesize($path)!==$file['size']||!$zip->addFile($path,$entry))throw backup_failure();
         }
-        $check->close();$zip->close();
-        $backup=make_backup();$backupDir=PRIVATE_DIR.'/backups';if(!is_dir($backupDir))mkdir($backupDir,0700,true);
-        if(!rename($backup,$backupDir.'/before-restore-'.date('Ymd-His').'-'.bin2hex(random_bytes(3)).'.zip'))throw new RuntimeException(t('保存失败，请稍后重试。'));
-        query('ATTACH DATABASE :path AS restored',['path'=>$snapshot]);$attached=true;
-        $db->exec('BEGIN IMMEDIATE');$transaction=true;
-        foreach(['integration_tokens','integration_settings','integration_outbox','integration_revisions','integration_rate','integration_changes','files','guests','bookings','admins','settings','hotels'] as $table)$db->exec('DELETE FROM main.'.$table);
-        foreach($restoreTables as $table)$db->exec('INSERT INTO main.'.$table.' SELECT '.$projections[$table].' FROM restored.'.$table);
-        $db->exec("DELETE FROM settings WHERE key LIKE 'integration_%'; DELETE FROM integration_tokens; DELETE FROM integration_outbox; DELETE FROM integration_rate");
-        foreach(rows('SELECT reference FROM bookings') as $booking)if(preg_match('/\A(\d{8})-(\d{3,})\z/',$booking['reference'],$matches))$counterRows[]=['day'=>$matches[1],'last_number'=>(int)$matches[2]];
-        foreach($counterRows as $counter)query('INSERT INTO reference_counters(day,last_number) VALUES(:day,:number) ON CONFLICT(day) DO UPDATE SET last_number=MAX(last_number,excluded.last_number)',['day'=>$counter['day'],'number'=>(int)$counter['last_number']]);
-        $db->exec('COMMIT');$transaction=false;$db->exec('DETACH DATABASE restored');$attached=false;unlink($snapshot);
-    }catch(Throwable $error){if($transaction)$db->exec('ROLLBACK');if($attached)$db->exec('DETACH DATABASE restored');foreach($newFiles as $path)if(is_file($path))unlink($path);if(is_file($snapshot))unlink($snapshot);throw $error;}
+        if($zip->numFiles!==1+$capacity['files'])throw backup_invalid();
+        $manifest=backup_manifest();
+        if(!$zip->addFromString('manifest.json',$manifest)||!$zip->close())throw backup_failure();
+        clearstatcache(true,$zipPath);
+        if(filesize($zipPath)>BACKUP_TRANSPORT-BACKUP_MIB)throw backup_limit_error();
+        unlink($snapshot);unset($snapshot);
+        backup_inspect($zipPath);
+        return $zipPath;
+    }catch(Throwable $error){
+        unset($zip);
+        if(is_file($zipPath))unlink($zipPath);
+        throw $error;
+    }finally{if(isset($snapshot))unlink($snapshot);}
+}
+
+const BACKUP_TABLES = ['settings','admins','hotels','bookings','guests','files','integration_tokens',
+    'integration_settings','integration_outbox','integration_revisions','integration_rate','integration_changes'];
+
+function backup_upload(array $upload): string {
+    $tmp=$upload['tmp_name']??null;
+    if(($upload['error']??null)!==UPLOAD_ERR_OK||!is_string($tmp)||!is_uploaded_file($tmp)||
+        !filesize($tmp)||filesize($tmp)>backup_upload_limit())throw new RuntimeException(t('上传失败，请重新选择文件。'));
+    return $tmp;
+}
+function restore_backup(array $upload): void { backup_restore_path(backup_upload($upload)); }
+
+// Enforce all central-directory limits before decompressing even the manifest.
+function backup_entries(ZipArchive $zip): int {
+    if($zip->numFiles<2||$zip->numFiles>BACKUP_MAX_FILES+2)throw backup_invalid();
+    $seen=[];$total=0;
+    for($i=0;$i<$zip->numFiles;$i++){
+        $stat=$zip->statIndex($i);
+        if(!$stat||!is_int($stat['size'])||$stat['size']<1||($stat['encryption_method']??0)!==0)throw backup_invalid();
+        $name=$stat['name'];
+        $limit=match($name){
+            'hotel.sqlite'=>BACKUP_DB,'manifest.json'=>BACKUP_MIB,
+            default=>strlen($name)<=350&&preg_match('~\Afiles/[1-9]\d*/[\p{L}\p{N}_-]+/\d{8}-\d{6}-[a-f0-9]{32}\.(jpg|png|webp|pdf)\z~u',$name)?BACKUP_DOCUMENT:0
+        };
+        if(isset($seen[$name])||$stat['size']>$limit||($total+=$stat['size'])>BACKUP_TOTAL)throw backup_invalid();
+        $seen[$name]=true;
+    }
+    if(!isset($seen['hotel.sqlite'],$seen['manifest.json']))throw backup_invalid();
+    return $total;
+}
+
+// PHP 8.1: getStream(name) works after duplicate names have been ruled out.
+function backup_copy_entry(ZipArchive $zip,string $entry,$out=null,?string $compare=null): void {
+    $stat=$zip->statName($entry);
+    $in=$zip->getStream($entry);
+    if(!$stat||!$in)throw backup_invalid();
+    $crc=hash_init('crc32b');
+    if($compare!==null)$hash=hash_init('sha256');
+    $left=$stat['size'];
+    try{
+        while($left>0){
+            $data=@fread($in,min($left,262144));
+            if($data===false||$data==='')throw backup_invalid();
+            $left-=strlen($data);
+            hash_update($crc,$data);
+            if(isset($hash))hash_update($hash,$data);
+            if($out!==null&&fwrite($out,$data)!==strlen($data))throw backup_failure();
+        }
+        if(@fread($in,1)!==''||hash_final($crc)!==sprintf('%08x',$stat['crc']))throw backup_invalid();
+        if(isset($hash)&&hash_final($hash)!==hash_file('sha256',$compare))throw backup_invalid();
+    }finally{fclose($in);}
+}
+function backup_validate_db(SQLite3 $check,int $version): void {
+    $check->enableExceptions(true);
+    $check->exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA max_page_count=65536');
+    if($check->querySingle("SELECT COUNT(*) FROM sqlite_master WHERE type IN ('trigger','view') OR upper(sql) LIKE 'CREATE VIRTUAL TABLE%'")||
+        $check->querySingle('PRAGMA integrity_check')!=='ok'||$check->query('PRAGMA foreign_key_check')->fetchArray()||
+        $check->querySingle("SELECT value FROM app_meta WHERE key='application'")!==APP_APPLICATION||
+        $check->querySingle("SELECT value FROM app_meta WHERE key='schema_version'")!==(string)$version)throw backup_invalid();
+    if($version<APP_SCHEMA_VERSION){
+        run_v3_schema_migrations($check,$version,APP_SCHEMA_VERSION,v3_schema_migrations());
+        if($check->querySingle('PRAGMA integrity_check')!=='ok'||$check->query('PRAGMA foreign_key_check')->fetchArray()||
+            $check->querySingle('PRAGMA page_size')*$check->querySingle('PRAGMA page_count')>BACKUP_DB)throw backup_invalid();
+    }
+    // Never copy audit history, login throttling or metadata over this installation.
+    $expected=array_merge(BACKUP_TABLES,['app_meta','login_throttle','reference_counters','admin_audit']);
+    sort($expected);
+    $tables=$check->query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name");
+    foreach($expected as $table){
+        if(($tables->fetchArray(SQLITE3_NUM)[0]??null)!==$table)throw backup_invalid();
+        $columns=$check->query('PRAGMA table_xinfo('.$table.')');
+        foreach(rows('PRAGMA table_info('.$table.')') as $column){
+            $actual=$columns->fetchArray(SQLITE3_ASSOC);
+            if(!$actual||$actual['hidden']||$actual['name']!==$column['name'])throw backup_invalid();
+        }
+        if($columns->fetchArray())throw backup_invalid();
+    }
+    if($tables->fetchArray()||!$check->querySingle('SELECT 1 FROM admins LIMIT 1'))throw backup_invalid();
+    $counters=$check->query('SELECT day,last_number FROM reference_counters');
+    while($counter=$counters->fetchArray(SQLITE3_ASSOC)){
+        if(!preg_match('/\A\d{8}\z/',(string)$counter['day'])||!is_int($counter['last_number'])||$counter['last_number']<0)throw backup_invalid();
+    }
+}
+
+function backup_documents(ZipArchive $zip,SQLite3 $check,?array &$created=null): void {
+    $files=$check->query(BACKUP_DOCUMENTS);
+    $count=0;
+    while($file=$files->fetchArray(SQLITE3_ASSOC)){
+        [$entry,$target]=backup_paths($file);
+        if(($zip->statName($entry)['size']??null)!==$file['size']||++$count>$zip->numFiles-2)throw backup_invalid();
+        if(is_file($target)){
+            backup_copy_entry($zip,$entry,null,$target);
+        }elseif($created===null){
+            backup_copy_entry($zip,$entry);
+        }else{
+            $dir=dirname($target);
+            if(!is_dir($dir)&&!mkdir($dir,0700,true))throw backup_failure();
+            $out=fopen($target,'xb');
+            if(!$out)throw backup_failure();
+            $created[]=$target;
+            try{backup_copy_entry($zip,$entry,$out);if(!fflush($out))throw backup_failure();}
+            finally{fclose($out);}
+        }
+    }
+    if($count!==$zip->numFiles-2||$count!==$check->querySingle('SELECT count(*) FROM files'))throw backup_invalid();
+}
+
+function backup_restore_path(string $path): void { backup_inspect($path,true); }
+function backup_inspect(string $path,bool $restore=false): array {
+    if(is_link($path)||!is_file($path)||!filesize($path)||filesize($path)>BACKUP_TRANSPORT)throw backup_invalid();
+    $zip=new ZipArchive();
+    if($zip->open($path,ZipArchive::RDONLY|ZipArchive::CHECKCONS)!==true)throw backup_invalid();
+    try{
+        $total=backup_entries($zip);
+        $manifest=json_decode($zip->getFromName('manifest.json',BACKUP_MIB)?:'',true,8);
+        $version=$manifest['schema_version']??null;
+        if(($manifest['application']??null)!==APP_APPLICATION||($manifest['format']??null)!==3||
+            !is_int($version)||$version<1||$version>APP_SCHEMA_VERSION)throw backup_invalid();
+        $snapshot=backup_temp();
+        $out=fopen($snapshot,'wb');
+        if(!$out)throw backup_failure();
+        try{backup_copy_entry($zip,'hotel.sqlite',$out);if(!fflush($out))throw backup_failure();}
+        finally{fclose($out);}
+        if(file_get_contents($snapshot,false,null,0,16)!=="SQLite format 3\0")throw backup_invalid();
+        $check=new SQLite3($snapshot,SQLITE3_OPEN_READWRITE);
+        backup_validate_db($check,$version);
+        backup_documents($zip,$check);
+        if($restore)backup_apply($zip,$check,$snapshot,$total);
+        return ['total'=>$total,'files'=>$zip->numFiles-2,'schema'=>$version];
+    }finally{
+        if(isset($check))$check->close();
+        $zip->close();
+        if(isset($snapshot))unlink($snapshot);
+    }
+}
+
+function backup_directory(): string {
+    $dir=PRIVATE_DIR.'/backups';
+    if(is_link($dir)||(!is_dir($dir)&&!mkdir($dir,0700,true)&&!is_dir($dir)))throw backup_failure();
+    return $dir;
+}
+function backup_apply(ZipArchive $zip,SQLite3 $check,string $snapshot,int $total): void {
+    global $db;
+    $newFiles=[];
+    query('ATTACH DATABASE :path AS restored',['path'=>$snapshot])->finalize();
+    try{
+        $db->exec('BEGIN IMMEDIATE');
+        try{
+            $space=backup_capacity();
+            if($space['free']!==false&&$space['free']<$space['needed']+$total+$space['db'])throw backup_limit_error();
+            // No intervening write can be lost between the rollback copy and replacement.
+            $dir=backup_directory();
+            $before=backup_locked();
+            if(!rename($before,$dir.'/before-restore-'.date('Ymd-His').'-'.bin2hex(random_bytes(6)).'.zip')){
+                unlink($before);
+                throw backup_failure();
+            }
+            backup_documents($zip,$check,$newFiles);
+            foreach(array_reverse(BACKUP_TABLES) as $table)$db->exec('DELETE FROM main.'.$table);
+            foreach(BACKUP_TABLES as $table){
+                if(in_array($table,['integration_tokens','integration_outbox','integration_rate'],true))continue;
+                $columns=implode(',',array_column(rows('PRAGMA main.table_info('.$table.')'),'name'));
+                $db->exec('INSERT INTO main.'.$table.' SELECT '.$columns.' FROM restored.'.$table);
+            }
+            $db->exec("DELETE FROM main.settings WHERE key LIKE 'integration_%'");
+            $merge=' ON CONFLICT(day) DO UPDATE SET last_number=MAX(last_number,excluded.last_number)';
+            $db->exec('INSERT INTO main.reference_counters(day,last_number) SELECT day,last_number FROM restored.reference_counters WHERE true'.$merge);
+            $refs=$db->query('SELECT reference FROM main.bookings');
+            while($row=$refs->fetchArray(SQLITE3_NUM)){
+                if(preg_match('/\A(\d{8})-(\d{3,})\z/',$row[0],$matches)){
+                    query('INSERT INTO main.reference_counters(day,last_number) VALUES(:day,:number)'.$merge,['day'=>$matches[1],'number'=>(int)$matches[2]]);
+                }
+            }
+            $db->exec('COMMIT');
+        }catch(Throwable $error){
+            $db->exec('ROLLBACK');
+            foreach($newFiles as $path)unlink($path);
+            throw $error;
+        }
+    }finally{
+        // A DETACH error after COMMIT must never undo committed documents.
+        try{$db->exec('DETACH DATABASE restored');}catch(Throwable $ignored){error_log('Backup: detach failed');}
+    }
 }

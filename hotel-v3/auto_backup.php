@@ -4,15 +4,30 @@ function auto_backup_schedule(): string {
     return in_array($value,['daily','weekly','monthly'],true)?$value:'off';
 }
 function auto_backup_retention(): int { return max(1,min(60,(int)(setting('auto_backup_retention')?:14))); }
-function auto_backup_list(): array {
-    $dir=PRIVATE_DIR.'/backups';if(!is_dir($dir))return [];
+function auto_backup_list(): array { return backup_saved_list(false); }
+function backup_saved_list(bool $safety): array {
+    $dir=PRIVATE_DIR.'/backups';if(is_link($dir)||!is_dir($dir))return [];
     $out=[];
-    foreach(scandir($dir) as $name)if(preg_match('/\Aauto-\d{8}-\d{6}-[a-f0-9]{6}\.zip\z/',$name)&&is_file($dir.'/'.$name))$out[]=['name'=>$name,'size'=>filesize($dir.'/'.$name)];
+    $pattern=$safety?'/\Abefore-restore-\d{8}-\d{6}-(?:[a-f0-9]{6}|[a-f0-9]{12})\.zip\z/':'/\Aauto-\d{8}-\d{6}-[a-f0-9]{6}\.zip\z/';
+    foreach(scandir($dir) as $name){
+        $path=$dir.'/'.$name;
+        if(preg_match($pattern,$name)&&!is_link($path)&&is_file($path))$out[]=['name'=>$name,'size'=>filesize($path)];
+    }
     usort($out,static fn($a,$b)=>strcmp($b['name'],$a['name']));
     return $out;
 }
 function put_setting(string $key,string $value): void { query('INSERT OR REPLACE INTO settings(key,value) VALUES(:key,:value)',['key'=>$key,'value'=>$value]); }
-function trim_auto_backups(): void { foreach(array_slice(auto_backup_list(),auto_backup_retention()) as $old)unlink(PRIVATE_DIR.'/backups/'.$old['name']); }
+function trim_auto_backups(?string $verified=null): void {
+    $all=auto_backup_list();
+    $keep=auto_backup_retention();
+    if(count($all)<=$keep)return;
+    // Settings changes can also trigger rotation. Never rely solely on filenames.
+    if($verified!==$all[0]['name']){
+        try{backup_inspect(PRIVATE_DIR.'/backups/'.$all[0]['name']);}
+        catch(Throwable $error){return;}
+    }
+    foreach(array_slice($all,$keep) as $old)unlink(PRIVATE_DIR.'/backups/'.$old['name']);
+}
 function run_auto_backup(): bool {
     $schedule=auto_backup_schedule();if($schedule==='off')return false;
     $now=new DateTimeImmutable('now');
@@ -23,14 +38,14 @@ function run_auto_backup(): bool {
     if(!flock($lock,LOCK_EX|LOCK_NB)){fclose($lock);return false;}
     try{
         if(setting('auto_backup_last_period')===$period)return false;
-        $dir=PRIVATE_DIR.'/backups';if(!is_dir($dir))mkdir($dir,0700,true);
+        $dir=backup_directory();
         $zip=make_backup();$name='auto-'.$now->format('Ymd-His-u').'.zip';
         if(!rename($zip,$dir.'/'.$name)){unlink($zip);throw new RuntimeException(t('保存失败，请稍后重试。'));}
         put_setting('auto_backup_last_period',$period);
         put_setting('auto_backup_last_time',$now->format('c'));
         put_setting('auto_backup_error','');
-        trim_auto_backups();
+        trim_auto_backups($name);
         return true;
-    }catch(Throwable $error){put_setting('auto_backup_error',date('c'));error_log('Automatic backup: '.$error->getMessage());return false;}
+    }catch(Throwable $error){put_setting('auto_backup_error',date('c'));error_log('Automatic backup failed: '.get_class($error));return false;}
     finally{flock($lock,LOCK_UN);fclose($lock);}
 }

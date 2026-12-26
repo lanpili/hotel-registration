@@ -1,0 +1,389 @@
+"""Guest regression tests. Only synthetic data, loopback and temporary copies."""
+import json
+import os
+import re
+import shutil
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import urlopen, Request
+
+ROOT = Path(__file__).resolve().parents[1]
+PDF = b'%PDF-1.4\nFake A\n%%EOF'
+PERSON = dict(name='Demo One', age='20', nationality='France', passport_mode='copy',
+              contact='Demo Phone', address='Demo Address', previous_place='A', next_place='B', sex='other')
+
+
+class Site(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for src in ROOT.glob('*.php'):
+            shutil.copy(src, self.root)
+        shutil.copytree(ROOT / 'assets', self.root / 'assets')
+        php = ['php', '-d', 'session.save_path=' + tmp.name]
+        subprocess.run(php + ['-r', "require 'app.php';"], cwd=tmp.name, check=True)
+        self.db = sqlite3.connect(self.root / 'private/hotel.sqlite')
+        self.addCleanup(self.db.close)
+        self.db.executescript("""
+            INSERT INTO hotels(name,slug,folder_key,created_at) VALUES('Test','one','one',''),('Other','two','two','');
+            INSERT INTO settings VALUES('integration_webhook','1');
+        """)
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            address = '127.0.0.1:%d' % sock.getsockname()[1]
+        self.url = 'http://' + address + '/'
+        self.page_url = self.url + 'index.php?hotel=one&lang=en'
+        server = subprocess.Popen(php + ['-S', address], cwd=tmp.name, stderr=subprocess.DEVNULL)
+        self.addCleanup(server.wait, 4)
+        self.addCleanup(server.terminate)
+        for _ in range(100):
+            try:
+                with urlopen(self.page_url, timeout=2) as page:
+                    self.token = dict(re.findall(r'name="(reference|form_issued_at|form_signature)" value="([a-fA-F0-9]+)"', page.read().decode()))
+                break
+            except OSError:
+                time.sleep(.02)
+        self.assertEqual(len(self.token), 3)
+        self.token.update(hotel='one', lang='en')
+        self.data = dict(self.token, guest_count='1', arrival='2027-01-09T10:00', departure='2027-01-11T10:00',
+                         upload_count='1', **{f'guests[0][{k}]': v for k,v in PERSON.items()})
+
+    def post(self, data, pdf=None):
+        body = b''.join(f'--GuestTest\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k,v in data.items())
+        if pdf:
+            body += b'--GuestTest\r\nContent-Disposition: form-data; name="documents[0][]"; filename="demo.pdf"\r\nContent-Type: application/pdf\r\n\r\n' + pdf + b'\r\n'
+        req = Request(self.url+'submit.php', body+b'--GuestTest--\r\n', {'Content-Type':'multipart/form-data; boundary=GuestTest'})
+        try:
+            response = urlopen(req, timeout=5)
+        except HTTPError as error:
+            response = error
+        with response:
+            return response.status, json.load(response)
+
+    def assert_one(self):
+        for table in ['bookings','guests','files','integration_outbox','integration_changes']:
+            self.assertEqual(self.db.execute('SELECT COUNT(*) FROM '+table).fetchone()[0], 1, table)
+        self.assertEqual([f.read_bytes() for f in self.root.glob('private/files/*/*.pdf')], [PDF])
+
+
+class Requests(Site):
+    def test_extra_languages_use_guest_locale_and_fallback(self):
+        result = subprocess.check_output(['php','-r', """
+            function guest_locale(string $zh): ?string {return $zh==='已填完' ? 'Demo' : null;}
+            require 'guest_messages.php';
+            foreach(['zh-TW','ko'] as $lang){$m=guest_messages();echo $m['complete'].'|'.$m['incomplete'].";";}
+        """], cwd=self.root, text=True)
+        self.assertEqual(result, 'Demo|Incomplete;Demo|Incomplete;')
+
+    def test_retry_compares_saved_content_and_file_bytes(self):
+        status, first = self.post(self.data, PDF)
+        self.assertEqual(status, 200, first)
+        self.assertEqual(self.post(dict(self.data, lang='ja'), PDF)[1]['reference'], first['reference'])
+        for data, pdf in [(dict(self.data, departure='2027-01-12T10:00'), PDF),
+                          (self.data, PDF.replace(b'Fake A', b'Fake B')),
+                          (dict(self.data, **{'guests[0][name]':'Demo Two'}), PDF), (self.data, None)]:
+            code, result = self.post(data, pdf)
+            self.assertEqual(code, 409, result)
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['code'], 'submission_conflict')
+            self.assertIn('not saved', result['error'])
+        self.assert_one()
+        self.assertEqual(self.db.execute('SELECT departure FROM bookings').fetchone()[0], self.data['departure'])
+    def test_status_is_signed_scoped_and_read_only(self):
+        query = dict(self.token, action='status')
+        self.assertEqual(self.post(query), (200, {'ok':True, 'received':False}))
+        ref = self.post(self.data, PDF)[1]['reference']
+        for invalid in [dict(query, hotel='two'), dict(query, form_signature=''), dict(query,form_issued_at='1')]:
+            code, result = self.post(invalid)
+            self.assertGreaterEqual(code, 400)
+            self.assertNotIn('reference', result)
+        self.assertEqual(self.post(query), (200, {'ok':True, 'received':True, 'reference':ref}))
+        self.assertEqual(self.post(dict(self.data,action='status'), PDF)[0], 409)
+        self.db.execute('UPDATE bookings SET submission_hash=NULL')
+        self.db.commit()
+        self.assertEqual(self.post(self.data,PDF)[0],409)
+        self.db.execute('UPDATE bookings SET hotel_id=2')
+        self.db.commit()
+        code, result = self.post(query)
+        self.assertEqual(code, 409)
+        self.assertNotIn('reference',result)
+        self.assert_one()
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+
+
+@unittest.skipUnless(sync_playwright, 'Install playwright and Chromium for browser tests')
+class Browser(Site):
+    def setUp(self):
+        super().setUp()
+        pw = sync_playwright().start()
+        self.addCleanup(pw.stop)
+        browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM'))
+        self.addCleanup(browser.close)
+        p = self.p = browser.new_context(viewport={'width':390, 'height':844}).new_page()
+        p.set_default_timeout(2500)
+        self.errors = []
+        p.on('pageerror', lambda e: self.errors.append(str(e)))
+        self.dialogs = []
+        self.confirm = True
+        def answer(dialog):
+            self.dialogs.append(dialog.message)
+            dialog.accept() if self.confirm else dialog.dismiss()
+        p.on('dialog', answer)
+        p.goto(self.page_url)
+        self.ready()
+
+    def ready(self):
+        self.p.wait_for_function('!document.getElementById("submitButton").disabled')
+        self.assertEqual(self.errors, [])
+
+    def attach(self):
+        self.p.locator('.guest-card').first.locator('input[type=file]').set_input_files(
+            dict(name='demo.pdf', mimeType='application/pdf', buffer=PDF))
+        self.p.wait_for_selector('.file-preview')
+
+    def draft(self):
+        return self.p.evaluate('''async () => {
+            const value = await readDraft();
+            return value ? value.guests.map(guest => guest.files.length) : null;
+        }''')
+
+    def wait_draft(self, expected=True):
+        for _ in range(60):
+            if (self.draft() is not None) == expected:
+                return
+            self.p.wait_for_timeout(30)
+        self.fail('Draft persistence did not change')
+
+    def start(self):
+        p = self.p
+        p.fill('[name=remarks]', 'Draft Demo')
+        p.select_option('[name=guest_count]', '2')
+        p.select_option('[name="guests[0][passport_mode]"]', 'copy')
+        self.attach()
+        self.wait_draft()
+
+    def test_clear_resets_hidden_guests_and_pagehide_does_not_resave(self):
+        p = self.p
+        self.start()
+        p.select_option('[name=guest_count]', '1')
+        p.click('#clearDraft')
+        self.wait_draft(False)
+        p.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
+        self.assertIsNone(self.draft())
+        p.reload()
+        self.ready()
+        self.assertEqual(p.input_value('[name=remarks]'), '')
+        self.assertEqual(p.locator('.file-preview').count(), 0)
+        self.assertEqual(p.locator('.guest-card').count(), 1)
+        self.assertIsNone(self.draft())
+        p.fill('[name=remarks]', 'New draft')
+        self.wait_draft()
+    def test_documents_require_opt_in_and_reselection(self):
+        p = self.p
+        self.start()
+        self.assertEqual(self.draft(), [0,0])
+        p.reload()
+        self.ready()
+        self.assertEqual(p.locator('.file-preview').count(),0)
+        self.assertIn('select', p.locator('.reselect').first.inner_text().lower())
+        p.check('#saveFiles')
+        self.attach()
+        p.evaluate('saveDraft()')
+        self.assertEqual(self.draft(), [1,0])
+        p.goto(self.page_url.replace('lang=en','lang=ja'))
+        self.ready()
+        self.assertTrue(p.is_checked('#saveFiles'))
+        self.assertEqual(p.locator('.file-preview').count(),1)
+        p.uncheck('#saveFiles')
+        self.assertEqual(self.draft(), [0,0])
+        p.reload()
+        self.ready()
+        self.assertFalse(p.is_checked('#saveFiles'))
+        self.assertEqual(p.locator('.file-preview').count(),0)
+    def fill_valid(self):
+        p = self.p
+        p.fill('[name=arrival]', self.data['arrival'])
+        p.fill('[name=departure]', self.data['departure'])
+        p.select_option('[name=guest_count]', '1')
+        for k,v in PERSON.items():
+            target = p.locator(f'[name="guests[0][{k}]"]')
+            if k in ('passport_mode','sex'):
+                target.select_option(v)
+            else:
+                target.fill(v)
+        self.attach()
+
+    def interrupt(self, committed):
+        p = self.p
+        def drop(route):
+            if committed:
+                self.assertTrue(route.fetch().json()['ok'])
+            route.abort()
+        p.route('**/submit.php', drop, times=1)
+        key = p.input_value('[name=reference]')
+        p.click('#submitButton')
+        p.wait_for_selector('#feedback')
+        return key
+
+    def test_blocked_indexeddb_keeps_only_request_in_tab(self):
+        p=self.p
+        p.add_init_script("Object.defineProperty(window,'indexedDB',{value:undefined})")
+        p.reload()
+        self.ready()
+        self.assertTrue(p.is_disabled('#saveFiles'))
+        self.fill_valid()
+        key=self.interrupt(True)
+        stored=p.evaluate('JSON.stringify(sessionStorage)')
+        self.assertIn(key,stored)
+        for text in ('Demo One','Demo Phone','demo.pdf'):
+            self.assertNotIn(text,stored)
+        p.reload()
+        self.ready()
+        p.wait_for_selector('#success')
+        self.assertNotIn(key,p.evaluate('JSON.stringify(sessionStorage)'))
+        self.assert_one()
+
+    def test_lost_receipt_reload_checks_original_without_file(self):
+        p = self.p
+        self.fill_valid()
+        key = self.interrupt(True)
+        p.reload()
+        self.ready()
+        self.assertEqual(p.input_value('[name=reference]'),key)
+        p.wait_for_selector('#success')
+        ref = self.db.execute('SELECT reference FROM bookings').fetchone()[0]
+        self.assertEqual(p.inner_text('#successReference'),ref)
+        self.assertIsNone(self.draft())
+        self.assert_one()
+
+    def test_not_received_reload_reuses_token_and_requires_document(self):
+        p = self.p
+        self.fill_valid()
+        key = self.interrupt(False)
+        p.reload()
+        self.ready()
+        self.assertEqual(p.input_value('[name=reference]'),key)
+        p.click('#submitButton')
+        self.assertIn('reselect',p.inner_text('#feedback'))
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM bookings').fetchone()[0], 0)
+        self.attach()
+        p.click('#submitButton')
+        p.wait_for_selector('#success')
+        self.assertEqual(self.db.execute('SELECT request_key FROM bookings').fetchone()[0], key)
+        self.assert_one()
+
+    def test_changed_draft_never_claims_edits_saved(self):
+        p = self.p
+        self.fill_valid()
+        self.interrupt(True)
+        p.fill('[name=remarks]', 'Latest change')
+        p.evaluate('saveDraft()')
+        p.reload()
+        self.ready()
+        self.assertTrue(p.is_hidden('#success'))
+        self.assertIn('not saved',p.inner_text('#feedback'))
+        self.assertEqual(p.input_value('[name=remarks]'),'Latest change')
+        self.assertEqual(self.db.execute('SELECT remarks FROM bookings').fetchone()[0],'')
+        self.assert_one()
+    def test_guest_progress_and_collapsed_errors(self):
+        p = self.p
+        self.fill_valid()
+        p.select_option('[name=guest_count]', '2')
+        self.assertEqual(p.locator('#guestProgress').count(),1)
+        self.assertIn('1/2', p.inner_text('#guestProgress'))
+        self.assertIn('1', p.inner_text('#uploadTotal'))
+        p.locator('.guest-card summary').last.click()
+        p.click('#submitButton')
+        self.assertEqual(p.evaluate('document.activeElement.name'), 'guests[1][passport_mode]')
+        self.assertIn('Accompanying guest 1',p.inner_text('#feedback'))
+        self.assertTrue(p.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+        p.select_option('[name=guest_count]', '1')
+        self.assertIn('1/1',p.inner_text('#guestProgress'))
+        p.fill('[name=departure]', self.data['arrival'])
+        p.click('#submitButton')
+        self.assertEqual(p.evaluate('document.activeElement.name'), 'departure')
+
+    def test_combined_document_limit_across_guests(self):
+        p = self.p
+        self.fill_valid()
+        p.select_option('[name=guest_count]', '2')
+        p.select_option('[name="guests[1][passport_mode]"]', 'copy')
+        p.evaluate('uploadLimits.total = 30')
+        p.locator('input[type=file]').last.set_input_files(dict(name='demo2.pdf', mimeType='application/pdf', buffer=PDF))
+        self.assertEqual(p.locator('#uploadTotal').count(), 1)
+        self.assertTrue(p.locator('#uploadTotal').evaluate("e => e.classList.contains('over')"))
+        p.select_option('[name=guest_count]', '1')
+        self.assertFalse(p.locator('#uploadTotal').evaluate("e => e.classList.contains('over')"))
+    def test_review_can_cancel_and_download_minimal_receipt(self):
+        p = self.p
+        self.fill_valid()
+        self.confirm = False
+        p.click('#submitButton')
+        self.assertTrue(self.dialogs)
+        for text in ['Test', '2027-01-09', '2027-01-11', 'Demo One']:
+            self.assertIn(text, self.dialogs[-1])
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM bookings').fetchone()[0],0)
+        self.confirm = True
+        p.click('#submitButton')
+        p.wait_for_selector('#success')
+        with p.expect_download() as download:
+            p.click('#saveReceipt')
+        text = download.value.path().read_text()
+        self.assertIn('Test', text)
+        self.assertIn(p.inner_text('#successReference'), text)
+        for secret in ['Demo One', 'demo.pdf', 'Demo Phone', p.input_value('[name=reference]')]:
+            self.assertNotIn(secret, text)
+    def test_stale_tab_cannot_restore_cleared_data(self):
+        p = self.p
+        self.start()
+        other = p.context.new_page()
+        other.on('dialog', lambda d:d.accept())
+        other.goto(self.page_url)
+        other.wait_for_function('!document.getElementById("submitButton").disabled')
+        self.assertEqual(other.input_value('[name=remarks]'), 'Draft Demo')
+        p.fill('[name=remarks]', 'Pending edit')
+        other.click('#clearDraft')
+        self.wait_draft(False)
+        p.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
+        self.assertIsNone(self.draft())
+        self.assertEqual(p.input_value('[name=remarks]'), '')
+
+    def test_stale_tab_cannot_overwrite_pending_request(self):
+        p = self.p
+        self.fill_valid()
+        p.evaluate('saveDraft()')
+        other = p.context.new_page()
+        other.goto(self.page_url)
+        other.wait_for_function('!document.getElementById("submitButton").disabled')
+        key = self.interrupt(True)
+        other.fill('[name=remarks]', 'Stale tab')
+        other.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
+        self.assertEqual(p.evaluate('async () => (await readDraft()).pending?.token.reference'), key)
+    def test_immediate_reload_after_edit_does_not_mark_change_saved(self):
+        p = self.p
+        self.fill_valid()
+        self.interrupt(True)
+        p.fill('[name=remarks]', 'Changed immediately')
+        p.reload()
+        self.ready()
+        self.assertFalse(p.is_visible('#success'))
+        self.assertIn('not saved',p.inner_text('#feedback'))
+        self.assertEqual(p.input_value('[name=remarks]'),'Changed immediately')
+    def test_clear_and_leave_in_same_task(self):
+        p = self.p
+        self.start()
+        with p.expect_navigation():
+            p.evaluate("document.querySelector('#clearDraft').click(); location.reload()")
+        self.ready()
+        self.assertEqual(p.input_value('[name=remarks]'), '')
+        self.assertIsNone(self.draft())

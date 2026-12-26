@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/app.php';
 require_once __DIR__ . '/uploads.php';
+require_once __DIR__ . '/guest_messages.php';
 require_once __DIR__ . '/integration.php';
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -18,9 +19,16 @@ try {
     $issuedAtValue=input($_POST,'form_issued_at',12);
     $signature=input($_POST,'form_signature',64);
     if(!ctype_digit($issuedAtValue)||!valid_registration_form_token($requestKey,(int)$hotel['id'],(int)$issuedAtValue,$signature))throw new RuntimeException(t('页面已失效，请刷新后重试。'));
-    $existing=rows('SELECT reference FROM bookings WHERE request_key=:key OR (request_key IS NULL AND reference=:key)', ['key'=>$requestKey])[0]??null;
-    if ($existing) {
-        echo json_encode(['ok'=>true,'reference'=>$existing['reference']]); exit;
+    $existing=registration_by_key($requestKey);
+    if(($_POST['action']??'')==='status'){
+        $allowed=['hotel','lang','reference','form_signature','form_issued_at','action'];
+        if($_FILES || array_diff(array_keys($_POST),$allowed) ||
+           ($existing && ($existing['hotel_id']!==(int)$hotel['id'] || $existing['deleted_at']!==null))){
+            throw new RuntimeException(t('页面已失效，请刷新后重试。'));
+        }
+        $result=['ok'=>true,'received'=>$existing!==null];
+        if($existing)$result['reference']=$existing['reference'];
+        echo json_encode($result);exit;
     }
     $failureCode='form_validation';
     [$arrival,$departure]=dates($_POST);
@@ -45,13 +53,22 @@ try {
     if(!is_array($postedFiles)||array_diff_key($postedFiles,$valid))throw new RuntimeException(t('上传失败，请重新选择文件。'));
     if($fileCount>$limits['count']||$totalSize>$limits['total'])throw new RuntimeException(t('上传总大小超过服务器限制，请减少文件后重试。'));
     if(input($_POST,'upload_count',3)!==(string)$fileCount)throw new RuntimeException(t('上传失败，请重新选择文件。'));
+    $submissionHash=registration_submission_hash((int)$hotel['id'],$arrival,$departure,$remarks,$valid,$uploads);
     $failureCode='database_write';
     $db->exec('BEGIN IMMEDIATE');$transaction=true;
-    $existing=rows('SELECT reference FROM bookings WHERE request_key=:key', ['key'=>$requestKey])[0]??null;
-    if($existing){$db->exec('ROLLBACK');$transaction=false;echo json_encode(['ok'=>true,'reference'=>$existing['reference']]);exit;}
+    // Another request can commit during validation or file hashing.
+    $existing=registration_by_key($requestKey);
+    if($existing){
+        if($existing['hotel_id']!==(int)$hotel['id'] || $existing['deleted_at']!==null ||
+           !hash_equals((string)$existing['submission_hash'],$submissionHash)){
+            throw new RuntimeException(guest_messages()['conflict']);
+        }
+        $db->exec('ROLLBACK');$transaction=false;
+        echo json_encode(['ok'=>true,'reference'=>$existing['reference']]);exit;
+    }
     $submittedAt=new DateTimeImmutable('now');
     $reference=next_booking_reference($submittedAt->format('Ymd'));
-    query('INSERT INTO bookings(reference,arrival,departure,remarks,created_at,guest_count,request_key,hotel_id) VALUES(:reference,:arrival,:departure,:remarks,:created,:count,:key,:hotel)', ['reference'=>$reference,'arrival'=>$arrival,'departure'=>$departure,'remarks'=>$remarks,'created'=>$submittedAt->format('c'),'count'=>$guestCount,'key'=>$requestKey,'hotel'=>(int)$hotel['id']]);
+    query('INSERT INTO bookings(reference,arrival,departure,remarks,created_at,guest_count,request_key,hotel_id,submission_hash) VALUES(:reference,:arrival,:departure,:remarks,:created,:count,:key,:hotel,:hash)', ['hash'=>$submissionHash,'reference'=>$reference,'arrival'=>$arrival,'departure'=>$departure,'remarks'=>$remarks,'created'=>$submittedAt->format('c'),'count'=>$guestCount,'key'=>$requestKey,'hotel'=>(int)$hotel['id']]);
     $bookingId=$db->lastInsertRowID();
     foreach($valid as $index=>$guest)store_uploads($uploads[$index],save_roster_guest($bookingId,$guest),$saved,(int)$hotel['id']);
     $event=integration_emit('registration.created',(int)$bookingId);
@@ -59,6 +76,11 @@ try {
 }catch(Throwable $error){
     if($transaction)$db->exec('ROLLBACK');
     foreach($saved as $path)if(is_file($path))unlink($path);
+    // A replay missing a previously uploaded file is not a successful retry either.
+    if(isset($existing) && $error instanceof RuntimeException){
+        http_response_code(409);
+        echo json_encode(['ok'=>false,'code'=>'submission_conflict','error'=>guest_messages()['conflict']]);exit;
+    }
     if(http_response_code()<400)http_response_code($error instanceof RuntimeException?422:500);
     $message=$error instanceof RuntimeException?$error->getMessage():t('保存失败，请稍后重试。');
     error_log('Hotel registration failure ['.$failureCode.']; exception='.get_class($error));

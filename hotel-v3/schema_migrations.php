@@ -18,6 +18,17 @@ CREATE TABLE integration_rate (bucket TEXT PRIMARY KEY, hits INTEGER NOT NULL, e
 CREATE INDEX integration_outbox_due ON integration_outbox(delivered_at,available_at,locked_at);
 CREATE INDEX bookings_deleted_hotel_arrival ON bookings(deleted_at,hotel_id,arrival);");
         },
+        3 => static function (SQLite3 $db): void {
+            $db->exec("ALTER TABLE bookings ADD COLUMN submission_hash TEXT;
+                CREATE TABLE admin_audit (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, occurred_at TEXT NOT NULL,
+                    admin_id INTEGER NOT NULL, operator TEXT NOT NULL, action TEXT NOT NULL,
+                    hotel_id INTEGER, subject INTEGER, outcome TEXT NOT NULL
+                );
+                CREATE INDEX audit_by_hotel ON admin_audit(hotel_id, id);
+                CREATE INDEX bookings_checkout ON bookings(hotel_id,deleted_at,departure);
+                CREATE INDEX outbox_created ON integration_outbox(created_at);");
+        },
         // Example for a future release:
         // 2 => static function (SQLite3 $db): void {
         //     $db->exec("ALTER TABLE bookings ADD COLUMN source TEXT NOT NULL DEFAULT ''");

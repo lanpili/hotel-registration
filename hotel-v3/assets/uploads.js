@@ -3,9 +3,21 @@ window.createHotelUploads = (input, previews, status, button = null) => {
     const imageLimit = uploadLimits.image;
     const pdfLimit = uploadLimits.pdf;
     const items = [];
-    let processing = false;
+    let processing = false, disposed = false;
+    function releaseUrls() {
+        for (const item of items) if (item.url) URL.revokeObjectURL(item.url);
+    }
+    function onHide(event) { if (!event.persisted) releaseUrls(); }
 
     const controls = {
+        destroy: () => {
+            disposed = true;
+            window.removeEventListener('pagehide', onHide);
+            releaseUrls();
+            items.length = 0;
+            input.value = '';
+            previews.replaceChildren();
+        },
         ready: () => !processing && !items.some(item => item.error),
         files: () => items.filter(item => !item.error).map(item => item.file),
         snapshot: () => items.filter(item => !item.error).map(item => ({
@@ -38,6 +50,7 @@ window.createHotelUploads = (input, previews, status, button = null) => {
                             reader.onerror = () => reject(reader.error || new Error(copy.failed));
                             reader.readAsArrayBuffer(source);
                         });
+                        if (disposed) return;
                         const file = new File([bytes], fileName, {
                             type: sourceType || 'application/octet-stream',
                             lastModified: Number.isFinite(entry.lastModified) ? entry.lastModified : Date.now()
@@ -49,6 +62,7 @@ window.createHotelUploads = (input, previews, status, button = null) => {
                         const before = Number.isFinite(entry.before) ? entry.before : file.size;
                         items.push({ file, before, url: isImage ? URL.createObjectURL(file) : null });
                     } catch (error) {
+                        if (disposed) return;
                         const placeholder = new File([], fileName, { type: sourceType || 'application/octet-stream' });
                         items.push({ file: placeholder, before: Number.isFinite(entry.before) ? entry.before : 0, url: null, error: copy.failed });
                     }
@@ -59,7 +73,7 @@ window.createHotelUploads = (input, previews, status, button = null) => {
                 input.disabled = false;
                 if (button) button.disabled = items.some(item => item.error);
                 render();
-                window.dispatchEvent(new Event('hotel-uploads-updated'));
+                if (!disposed) window.dispatchEvent(new Event('hotel-uploads-updated'));
             }
         }
     };
@@ -116,7 +130,7 @@ window.createHotelUploads = (input, previews, status, button = null) => {
                 if (item.url) URL.revokeObjectURL(item.url);
                 items.splice(items.indexOf(item), 1);
                 render();
-                window.dispatchEvent(new Event('hotel-uploads-updated'));
+                if (!disposed) window.dispatchEvent(new Event('hotel-uploads-updated'));
             });
             card.append(remove);
             previews.append(card);
@@ -179,12 +193,14 @@ window.createHotelUploads = (input, previews, status, button = null) => {
                     if (!isImage && !isPdf) throw new Error(copy.unsupported);
                     if (isPdf && file.size > pdfLimit) throw new Error(copy.file);
                     const prepared = isImage ? await compress(file) : file;
+                    if (disposed) return;
                     const valid = items.filter(item => !item.error);
                     if (valid.length >= uploadLimits.count || valid.reduce((sum,item) => sum+item.file.size,0)+prepared.size>uploadLimits.total) throw new Error(copy.limit);
                     for (let i=items.length-1;i>=0;i--) if(items[i].error && items[i].file.name===file.name) items.splice(i,1);
                     items.push({ file: prepared, before: file.size, url: isImage ? URL.createObjectURL(prepared) : null });
                     render();
                 } catch (error) {
+                    if (disposed) return;
                     items.push({file, before:file.size, url:null, error:error.message});
                 }
             }
@@ -193,7 +209,7 @@ window.createHotelUploads = (input, previews, status, button = null) => {
             input.value = '';
             input.disabled = false;
             render();
-            window.dispatchEvent(new Event('hotel-uploads-updated'));
+            if (!disposed) window.dispatchEvent(new Event('hotel-uploads-updated'));
             if (items.some(item=>item.error)) {
                 feedback.textContent = copy.pending;
                 feedback.hidden = false;
@@ -201,9 +217,7 @@ window.createHotelUploads = (input, previews, status, button = null) => {
         }
     });
     render();
-    window.addEventListener('pagehide', event => {
-        if (!event.persisted) for (const item of items) if (item.url) URL.revokeObjectURL(item.url);
-    });
+    window.addEventListener('pagehide', onHide);
     return controls;
 };
 if (document.getElementById('passportFiles')) {

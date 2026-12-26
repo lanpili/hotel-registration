@@ -21,6 +21,7 @@ try{
     }
     if($option!=='')exit(2);
     worker_status('running');
+    try{desk_trim_delivered();}catch(Throwable){error_log('Hotel: delivery log cleanup failed');}
     $sent=0;$failed=0;$last='';
     for($n=0;$n<20;$n++){
         [, $code]=delivery_once();

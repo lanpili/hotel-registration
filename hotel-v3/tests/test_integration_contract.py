@@ -17,6 +17,7 @@ class IntegrationContractTests(unittest.TestCase):
         ddl = re.search(r'\$db->exec\("(CREATE TABLE integration_tokens.*?CREATE INDEX bookings_deleted_hotel_arrival[^\"]*)"\);', source, re.S)
         self.assertIsNotNone(ddl)
         db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
         db.execute("CREATE TABLE bookings(id INTEGER PRIMARY KEY, hotel_id INTEGER, arrival TEXT, deleted_at TEXT, reference TEXT, departure TEXT)")
         db.executescript(ddl.group(1))
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}

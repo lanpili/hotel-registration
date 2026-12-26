@@ -1,0 +1,5 @@
+{
+    "zh": "整合 3.1.9 至 3.5.0：修复清除草稿、重复提交和日期筛选；新增手机概览、五语登记、订单快照核对、月报 Excel、备份预检、操作日志与投递监控。重要：本次将数据库升级到结构 3。请先完整备份并验证可恢复，安排停写后升级。迁移后不能只回退程序，需配套恢复原数据库和附件。订单同步需另行配置，不会自动联系客人。",
+    "ja": "下書き消去・再送・日付検索を改善。スマートフォン向け概要、5言語登録、予約照合、月報Excel、バックアップ確認、操作履歴と配信監視を追加。DB構造を3に更新します。書き込み停止と復元可能な完全バックアップが必要です。移行後の切り戻しには旧DBと添付も必要です。予約取込は別途設定してください。",
+    "en": "Includes the 3.1.9–3.5.0 work: draft and retry fixes, date filters, mobile dashboard, five guest languages, optional reservation reconciliation, monthly Excel, backup checks, audit and delivery monitoring. Schema 3 migration: pause writes and verify a full backup first. Code-only rollback after migration is not supported. No automatic guest messaging."
+}

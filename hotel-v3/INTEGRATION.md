@@ -1,4 +1,10 @@
-# 登记对接 v3.1.8
+# 登记对接 v3.5.0
+
+与 3.1.8 保持相同的 API 版本和 Webhook 格式。订单快照是独立可选输入，见 [ORDERS.md](ORDERS.md)。切勿把 API Token、证件或订单文件写进公开仓库。新版后台日期查询默认为到店，历史包含离店日的模式为 `mode=related`，只读 API 没有改变。
+
+外部系统对接页可按待投递、等待、耗尽、已成功分页。近七天送达率按期间新建且已送达的非测试事件数 / 同期新建非测试事件总数计算。显示可重试时刻，并不代表已启用 Cron。后台提示曾失败未送达或积压超过 15 分钟的事件。成功记录默认永久保留；手动选 30 / 90 / 180 / 365 天后，概览、对接页或普通 CLI worker 每次至多清理 200 条过期已成功事件，不删除失败记录、增量版本或住客资料。`--check` 不会清理队列。
+
+3.1.8 可直接在线更新到 3.5.0，见 README 的停写、备份、迁移与回退步骤。以下 3.0.9 说明是历史迁移路径，当前目标结构是 **3**，不是 2。
 
 配置入口：管理员登录 → 外部系统对接 → Webhook 设置指南。按第 1–4 步完成首次设置，第 5–7 步说明自动回复核验、接收端与代理、故障和补发。指南仅在后台渲染；接收端程序和订单系统需单独部署。
 
@@ -6,7 +12,7 @@
 
 仅用于 V3。首次从 3.0.9 升级时，旧更新器拒绝 api 子目录。停写并做完整备份，解压部署 ZIP，把 hotel-v3 内的程序和 api 目录复制到 /arashi，保留原 private 并确保禁止外部访问。检查 PHP 8.1.34+、SQLite3、mbstring、fileinfo、zip、curl、HTTPS、Apache rewrite 和 Authorization 转发。先打开后台，事务迁移到 schema 2，旧记录建立版本 1，未知修改时间为 null，不创建历史通知。回退须停写，保留当前库副本，恢复配套的 3.0.9 程序和迁移前 private/migration-snapshots 快照及对应附件。已有新写入时先核对差异，直接恢复快照会丢失新记录。后台整库恢复会清除对接授权及队列，重新配置并全量核对。
 
-核对网站 ID 1 嵐ホテル鶯谷、2 嵐ホテル大塚。Hermes 对应 Hostex 12815184、12815185。网站以实际酒店表为准，未自动重编号。
+在后台逐房源核对本地 ID 和外部系统的映射，不能根据列表顺序推断。
 
 v3.1.4 在 www、public_html、htdocs、httpdocs 的同级按安装路径自动创建 .arashi- 开头的私有目录，首次生成时创建。迁移或改路径时请安全转移密钥。显式配置优先。其他布局请将 ARASHI_SECRET_DIR 在 Web PHP 和 CLI 同时指向 Web 根之外的同一绝对目录，仅运行账户可读写，权限 0700。后台外部系统对接生成独立 Secret，保存 HTTPS 公网域名和路径，单填域名自动补全 HTTPS 根路径，默认 443，可指定端口，只连接公网 IPv4，拒绝 IP 字面量、查询参数和重定向。开启 Webhook 并保存后，另点「测试连接」才会发送 webhook.test。开启 API，勾选姓名权限及房源生成 Token，轮换时创建新 Token 切换后撤销旧 Token。禁止代理或调试日志记录凭据、正文及查询串。
 
@@ -54,10 +60,14 @@ Hermes 收到事件先按 ID 回查，再查同住宿期全部表。每天东京
 
 ## 验证及发布
 
-PHP CLI 在 PATH，Python 3.11 安装 cryptography 后从仓库根目录执行
+PHP CLI 在 PATH，Python 3.11+ 安装 cryptography 和 requests 后从仓库根目录执行
 
     python -m unittest discover -s hotel-v3/tests -v
+    python hotel-v3/tests/secret_dir.py
+    python hotel-v3/tests/token_delete.py
+    php hotel-v3/tests/targets.php
     python hotel-v3/tests/run.py
     php tools/build-release-v3.php
+    python tools/test-upgrade.py release/v3/online-v3-3.5.0
 
 run.py 使用临时 SQLite 和 PHP CLI 模拟请求，临时副本替换 DNS 固定地址连接本地 TLS 接收器，提前到期模拟补发。正式服务器路由、实际 CRON 和 Hermes 需另验。后续版本构建后只将 online-v3-X.Y.Z 下的 ZIP 和 latest.json 一次提交到 GitHub updates 分支。main 保存源代码。发布不会自动安装。

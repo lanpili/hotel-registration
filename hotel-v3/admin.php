@@ -9,10 +9,10 @@ require_once __DIR__.'/integration.php';
 require_once __DIR__.'/delivery.php';
 header('Cache-Control: no-store');
 $message='';$error=false;
-$view=is_string($_GET['view']??null)?$_GET['view']:'records';
+$view=is_string($_GET['view']??null)?$_GET['view']:(isset($_GET['date'])||isset($_GET['q'])||isset($_GET['sort'])||isset($_GET['export'])||isset($_GET['page'])?'records':'home');
 if($view==='settings')$view='hotels';
 $hasHotels=(bool)rows('SELECT id FROM hotels LIMIT 1');
-if(!$hasHotels&&in_array($view,['records','deleted'],true))$view='hotels';
+if(!$hasHotels&&in_array($view,['home','orders','monthly','records','deleted'],true))$view='hotels';
 $action=$_POST['action']??'';
 $hasAdmin=(int)$db->querySingle('SELECT COUNT(*) FROM admins')>0;
 if($_SERVER['REQUEST_METHOD']==='POST'){
@@ -28,7 +28,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             query('INSERT INTO admins(username,password_hash) SELECT :user,:hash WHERE NOT EXISTS (SELECT 1 FROM admins)',['user'=>$username,'hash'=>$hash]);
             if($db->changes()!==1)throw new RuntimeException(t('管理员已设置，请登录。'));
             session_regenerate_id(true);$_SESSION['admin_id']=$db->lastInsertRowID();$_SESSION['auth_stamp']=$hash;
-            unset($_SESSION['admin_hotel_id']);
+            unset($_SESSION['admin_hotel_id']);desk_log('setup');
             header('Location: admin.php?view=settings');exit;
         }elseif($action==='login'){
             $address=(string)($_SERVER['REMOTE_ADDR']??'unknown');
@@ -43,13 +43,26 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             }
             query('DELETE FROM login_throttle WHERE address=:address',['address'=>$address]);
             session_regenerate_id(true);$_SESSION['admin_id']=$user['id'];$_SESSION['auth_stamp']=$user['password_hash'];
-            header('Location: admin.php');exit;
+            desk_log('login');header('Location: admin.php');exit;
         }else{
             require_admin();
             if(is_string($action)&&str_starts_with($action,'integration_')&&!in_array($_SERVER['HTTPS']??'',['on','1'],true))throw new RuntimeException('HTTPS required');
-            if($action==='logout'){$_SESSION=[];session_destroy();header('Location: admin.php');exit;}
-            if(in_array($action,['manage_files','assign_file','delete_file','add_roster_guest','edit','delete','restore','purge'],true))require_booking_hotel((int)($_POST['id']??0));
-            if($action==='save_system_name'){
+            if($action==='logout'){desk_log('logout');$_SESSION=[];session_destroy();header('Location: admin.php');exit;}
+            $auditBooking=null;
+            if(in_array($action,['manage_files','assign_file','delete_file','add_roster_guest','edit','delete','restore','purge'],true))$auditBooking=require_booking_hotel((int)($_POST['id']??0));
+            if(in_array($action,['orders_import','orders_clear'],true)){
+                $view='orders';$orderHotel=(int)($_POST['hotel_id']??0);
+                if($orderHotel<1||!rows('SELECT id FROM hotels WHERE id=:id',['id'=>$orderHotel])||
+                   (isset($_GET['hotel_id'])&&(int)$_GET['hotel_id']!==$orderHotel))throw new RuntimeException(t('输入内容过长或格式错误。'));
+                $_GET['hotel_id']=$orderHotel;
+                require_once __DIR__.'/orders.php';
+                orders_action($action,$orderHotel);
+                $message=t('操作完成。');
+            }elseif(is_string($action)&&str_starts_with($action,'backup_extra_')){
+                // The transfer handler audits successful exports, downloads and restores.
+                // A transport chunk is not a separate administrator operation.
+                $view='backup';backup_action($action);
+            }elseif($action==='save_system_name'){
                 $systemName=input($_POST,'system_name',100);
                 if($systemName==='')throw new RuntimeException(t('系统名称不能为空。'));
                 query('INSERT INTO settings(key,value) VALUES(:key,:value) ON CONFLICT(key) DO UPDATE SET value=excluded.value',['key'=>'system_name','value'=>$systemName]);
@@ -100,7 +113,11 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 $password=$_POST['current_password']??'';
                 if(!is_string($password)||!password_verify($password,$user['password_hash']))throw new RuntimeException(t('账号或密码不正确。'));
                 $installed=install_pending_update();$_SESSION['update_success']=$installed;
-                header('Location: admin.php?view=update');exit;
+                desk_log('install_update');header('Location: admin.php?view=update');exit;
+            }elseif($action==='integration_retention'){
+                $days=input($_POST,'retention',3);
+                if(!in_array($days,['0','30','90','180','365'],true))throw new RuntimeException(t('输入内容过长或格式错误。'));
+                put_setting('integration_retention',$days);$view='integration';$message=t('设置已保存。');
             }elseif($action==='integration_settings'){
                 $api=isset($_POST['api_enabled'])?'1':'0';$webhook=isset($_POST['webhook_enabled'])?'1':'0';
                 
@@ -282,22 +299,36 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 }
                 $message=t('操作完成。');
             }elseif($action==='restore_backup'){
-                restore_backup($_FILES['backup']??[]);$_SESSION=[];session_destroy();header('Location: admin.php');exit;
+                $actor=rows('SELECT id,username FROM admins WHERE id=:id',['id'=>(int)$_SESSION['admin_id']])[0];
+                restore_backup($_FILES['backup']??[]);desk_log('restore_backup',null,null,'ok',$actor);
+                $_SESSION=[];session_destroy();header('Location: admin.php');exit;
+            }
+            if(is_string($action)){
+                $auditHotel=$auditBooking['hotel_id']??null;
+                if(in_array($action,['activate_hotel','deactivate_hotel','delete_hotel','save_hotel'],true))$auditHotel=$id;
+                elseif($action==='add_hotel')$auditHotel=$newHotelId;
+                elseif(in_array($action,['orders_import','orders_clear'],true))$auditHotel=$orderHotel;
+                desk_log($action,$auditHotel,$auditBooking['id']??null,$error?'error':'ok');
             }
         }
     }catch(Throwable $err){$error=true;$message=$err instanceof RuntimeException?$err->getMessage():t('保存失败，请稍后重试。');error_log('Hotel admin: '.get_class($err));}
 }
 $authorized=admin();
 if($authorized && !empty($_SESSION['update_success'])){$message=t('更新完成。').' v'.$_SESSION['update_success'];unset($_SESSION['update_success']);}
-if($authorized)run_auto_backup();
+if($authorized){
+    run_auto_backup();
+    if($view==='home'||$view==='integration'){
+        try{desk_trim_delivered();}catch(Throwable){error_log('Hotel: delivery log cleanup failed');}
+    }
+}
 if($authorized && isset($_GET['auto_download'])){
     $name=input($_GET,'auto_download',100);
     $allowed=array_column(auto_backup_list(),'name');
     if(!in_array($name,$allowed,true)){http_response_code(404);exit;}
-    header('Content-Type: application/zip');header('Cache-Control: no-store');header('Content-Disposition: attachment; filename="'.$name.'"');readfile(PRIVATE_DIR.'/backups/'.$name);exit;
+    desk_log('download_backup');header('Content-Type: application/zip');header('Cache-Control: no-store');header('Content-Disposition: attachment; filename="'.$name.'"');readfile(PRIVATE_DIR.'/backups/'.$name);exit;
 }
 if($authorized && isset($_GET['download_backup'])){
-    try{$zip=make_backup();header('Content-Type: application/zip');header('Cache-Control: no-store');header('Content-Disposition: attachment; filename="hotel-backup-'.date('Ymd-His').'.zip"');readfile($zip);unlink($zip);exit;}catch(Throwable $err){$error=true;$message=t('保存失败，请稍后重试。');error_log($err->getMessage());}
+    try{$zip=make_backup();desk_log('download_backup');header('Content-Type: application/zip');header('Cache-Control: no-store');header('Content-Disposition: attachment; filename="hotel-backup-'.date('Ymd-His').'.zip"');readfile($zip);unlink($zip);exit;}catch(Throwable $err){$error=true;$message=$err instanceof RuntimeException?$err->getMessage():t('保存失败，请稍后重试。');error_log('Backup failed: '.get_class($err));}
 }
 $search=input($_GET,'q',150);$date=input($_GET,'date',10);$deleted=$view==='deleted';
 $explicitHotelSelection=isset($_GET['hotel_id']);
@@ -313,10 +344,25 @@ elseif($authorized)unset($_SESSION['admin_hotel_id']);
 $sort=($_GET['sort']??'latest')==='arrival'?'arrival':'latest';
 $order=$sort==='arrival'?'b.arrival ASC, b.id DESC':'b.id DESC';
 $where='b.deleted_at IS '.($deleted?'NOT ':'').'NULL AND b.hotel_id=:hotel';$params=['hotel'=>$selectedHotelId];
-if($sort==='arrival'){$where.=' AND b.arrival>=:today';$params['today']=date('Y-m-d').'T00:00';}
+
 if($search!==''){$where.=" AND (b.reference LIKE :q ESCAPE '\' OR EXISTS(SELECT 1 FROM guests g WHERE g.booking_id=b.id AND (g.name LIKE :q ESCAPE '\' OR g.passport LIKE :q ESCAPE '\' OR g.contact LIKE :q ESCAPE '\')))";$params['q']='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$search).'%';}
-if($date!==''){$where.=' AND substr(b.arrival,1,10)<=:date AND substr(b.departure,1,10)>=:date';$params['date']=$date;}
+$mode=is_string($_GET['mode']??null)&&isset(desk_modes()[$_GET['mode']])?$_GET['mode']:'arrival';
+$end=input($_GET,'end',10);
+
+$flag=is_string($_GET['flag']??null)&&isset(desk_flags()[$_GET['flag']])?$_GET['flag']:'';
+if($flag!=='')$where.=' AND '.desk_flag_sql($flag);
+$where.=desk_date_filter($date,$end,$mode,$params);
+$filters=['flag'=>$flag,'view'=>$view,'q'=>$search,'hotel_id'=>$selectedHotelId,'date'=>$date,'end'=>$end,'sort'=>$sort,'mode'=>$mode];
+if(str_ends_with($where,' AND 0')){$message=desk_text('请检查日期范围。','日付範囲を確認してください。','Check the date range.');$error=true;}
+if($authorized&&$view==='monthly'&&isset($_GET['xlsx'])){
+    require_once __DIR__.'/monthly.php';
+    try{
+        monthly_download($selectedHotelId);
+    }catch(Throwable){http_response_code(422);echo e(t('输入内容过长或格式错误。'));}
+    exit;
+}
 if($authorized && isset($_GET['export'])){
+    desk_log('records_csv',$selectedHotelId);
     header('Content-Type: text/csv; charset=utf-8');header('Cache-Control: no-store');header('Content-Disposition: attachment; filename="hotel-records-'.date('Ymd').'.csv"');echo "\xEF\xBB\xBF";$out=fopen('php://output','w');
     $headers=['登记编号','到达时间','离开时间','入住人数','房间号','姓名','国籍','地址','联系方式','性别','年龄','护照号码','备注'];fputcsv($out,array_map('t',$headers),',','"','');
     foreach(rows('SELECT b.reference,b.arrival,b.departure,b.guest_count,b.room,g.name,g.nationality,g.address,g.contact,g.sex,g.age,g.passport,b.remarks FROM bookings b JOIN guests g ON g.booking_id=b.id WHERE '.$where.' ORDER BY '.$order.', g.id ASC',$params) as $record){$record['nationality']=nationality_label($record['nationality']);$record=array_map(static function($v){$text=(string)$v;return preg_match('/^[\s]*[=+@-]/u',$text)?"'".$text:$text;},array_values($record));fputcsv($out,$record,',','"','');}fclose($out);exit;
@@ -327,11 +373,19 @@ if(!$authorized): ?>
 <section class="card login"><h2><?= e(t($hasAdmin?'管理员登录':'首次设置')) ?></h2>
 <?php if(!$hasAdmin): ?><p class="help"><?= e(t('请设置管理员用户名和密码。密码至少6位，仅限数字和英文字母。')) ?></p><?php endif; ?>
 <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="<?= $hasAdmin?'login':'setup' ?>"><div class="grid">
+
 <?php field('账号','username','','text',true); field('密码','password','','password',true); if(!$hasAdmin)field('确认密码','confirm','','password',true); ?>
 </div><div class="actions"><button type="submit"><?= e(t($hasAdmin?'登录':'创建管理员')) ?></button><?php if($hasHotels): ?><a href="index.php"><?= e(t('入住登记')) ?></a><?php endif; ?></div></form></section>
 <?php else: ?>
-<?php admin_nav($view==='edit'?'records':$view); ?>
-<?php if($view==='hotels'): ?>
+<?php admin_nav($view==='edit'?'records':$view);desk_queue_alert(); ?>
+<?php if(!empty($_SESSION['audit_failed'])){notice(desk_text('有操作未能写入日志。','操作履歴を保存できませんでした。','An audit entry could not be saved.'),true);unset($_SESSION['audit_failed']);} ?>
+<?php if($view==='home'):
+    require_once __DIR__.'/orders.php';desk_home($selectedHotelId);
+elseif($view==='orders'): ?>
+<div data-panel="orders"><?php require_once __DIR__.'/orders.php';orders_panel($selectedHotelId); ?></div>
+<?php elseif($view==='monthly'): ?>
+<div data-panel="monthly"><?php require_once __DIR__.'/monthly.php';monthly_panel($selectedHotelId); ?></div>
+<?php elseif($view==='audit'):desk_audit();elseif($view==='hotels'): ?>
 <section class="card"><h2><?= e(t('系统名称')) ?></h2><p class="help"><?= e(t('后台页眉显示名称；不影响客人看到的酒店名称。')) ?></p><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="save_system_name"><div class="grid"><label class="field"><span><?= e(t('系统名称')) ?></span><input type="text" name="system_name" value="<?= e(setting('system_name')) ?>" maxlength="100"></label></div><div class="actions"><button class="secondary"><?= e(t('保存')) ?></button></div></form></section>
 <section class="card"><h2><?= e(t('酒店管理')) ?></h2><p class="help"><?= e(t('可使用同一管理员账号管理多家酒店。每家酒店有独立登记链接、资料和照片目录。')) ?></p><?php if(!$hasHotels): ?><p class="notice"><?= e(t('尚未添加酒店。请先添加第一家酒店；它将使用原登记链接。')) ?></p><?php endif; ?>
 <h3><?= e(t('添加酒店')) ?></h3><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="add_hotel"><div class="grid"><?php field('酒店名称','name');field('链接名称','slug'); ?><small class="help full"><?= e(t('链接名称请用英文小写、数字和短横线，例如 kuramae；链接：')) ?> <?= e(current_script_directory()) ?>/index.php?hotel=…</small><?php field('酒店地址','address');field('酒店电话','phone'); ?><label class="field"><span><?= e(t('Google地图链接')) ?></span><input type="url" name="map_url"></label><label class="field full"><span><?= e(t('地图嵌入代码')) ?></span><textarea name="map_embed"></textarea></label></div><div class="actions"><button><?= e(t('添加酒店')) ?></button></div></form></section>
@@ -404,7 +458,7 @@ $dispatchMode=match(true){
 <?php foreach(['ok'=>['最近成功','最終成功'],'bad'=>['最近失败','最終失敗'],'pending'=>['积压','未配信']] as $key=>$labels): ?>
 <div><?= e($labels[$lang==='ja'?1:0]) ?><strong><?= e((string)($stats[$key]??'—')) ?></strong></div>
 <?php endforeach; ?></div>
-<h3><?= e(t('待投递事件')) ?></h3><?php if(!$stats['pending']): ?><p class="help"><?= $lang==='ja'?'配信待ちのイベントはありません。':'暂无待投递事件。' ?></p><?php endif; ?><?php foreach(rows('SELECT id,event_type,attempts,last_error FROM integration_outbox WHERE delivered_at IS NULL ORDER BY id DESC LIMIT 30') as $event): ?><div class="integration-row"><span>#<?= (int)$event['id'] ?> <?= e($event['event_type']) ?> <?= e(t('次数')) ?> <?= (int)$event['attempts'] ?> <?= e(t('错误')) ?> <?= e($event['last_error']) ?> </span><form class="inline" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_retry"><input type="hidden" name="event_row_id" value="<?= (int)$event['id'] ?>"><button><?= e(t('手动重发')) ?></button></form></div><?php endforeach; ?></section>
+<?php desk_queue(); ?></section>
 <?php elseif($view==='update'): ?>
 <section class="card"><h2><?= e(t('系统更新')) ?></h2><p class="help"><?= e(t('当前版本')) ?>：v<?= e(APP_VERSION) ?></p><p class="muted"><?= e(t('只上传可信来源提供的专用更新ZIP。安装前下载完整备份；程序更新不会修改登记数据、照片和酒店设置。')) ?></p>
 <p class="help">PHP <?= e(PHP_VERSION) ?> · <?= $lang==='ja'?'更新元':'更新源' ?> <a href="<?= e(UPDATE_FEED_URL) ?>latest.json" target="_blank" rel="noreferrer">GitHub · lanpili/hotel-registration · updates</a></p>
@@ -436,6 +490,7 @@ elseif($newer && class_exists('ZipArchive')): ?>
 <?php elseif($view==='password'): ?>
 <section class="card"><h2><?= e(t('修改密码')) ?></h2><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="password"><div class="grid"><?php field('当前密码','current_password','','password',true);field('新密码','password','','password',true);field('确认密码','confirm','','password',true); ?></div><div class="actions"><button><?= e(t('保存')) ?></button></div></form></section>
 <?php elseif($view==='backup'): ?>
+<div data-panel="backup"><?php backup_panel(); ?></div>
 <section class="card"><h2><?= e(t('完整备份')) ?></h2><p class="muted"><?= e(t('备份包含数据库、酒店设置、管理员和全部上传文件。')) ?></p><div class="notice"><?= e(t('完整备份 ZIP 未加密，包含登记资料和护照文件。请保存在非公开、安全的位置；恢复演练请使用独立测试副本。')) ?></div><a class="button" href="?view=backup&download_backup=1"><?= e(t('下载完整备份')) ?></a></section>
 <section class="card"><h2><?= e(t('自动备份')) ?></h2><p class="help"><?= e(t('按日本时间，每个周期最多备份一次；后台访问或定时任务会执行到期备份。')) ?></p><p class="help"><?= e(t('无人访问时，后台的备份设置不会自行运行；请在 Sakura 设置定时任务，每天调用 maintenance.php。')) ?></p><p class="help"><?= e(t('自动备份按份数保留，不按容量限制；护照文件较多时请留意服务器空间。')) ?></p>
 <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="backup_settings"><div class="grid">
@@ -469,11 +524,11 @@ if($booking): $editGuests=booking_guests((int)$booking['id']);$guestLabels=[];fo
 <script>document.getElementById('fileUploadForm').addEventListener('submit',event=>{if(!hotelUploads.ready()){event.preventDefault();return;}const files=hotelUploads.files();if(!files.length || (event.target.elements.replacement_id.value!=='0' && files.length!==1)){event.preventDefault();document.getElementById('feedback').textContent=<?= json_encode(t('替换时请选择一份文件；补传可选择多份。'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;document.getElementById('feedback').hidden=false;return;}const transfer=new DataTransfer();for(const file of files)transfer.items.add(file);document.getElementById('passportFiles').files=transfer.files;event.target.elements.upload_count.value=String(files.length);});</script>
 <?php endif; else:
 $count=(int)(rows('SELECT COUNT(*) AS total FROM bookings b WHERE '.$where,$params)[0]['total']??0);$pages=max(1,(int)ceil($count/10));$page=min($pages,max(1,(int)($_GET['page']??1)));$records=rows('SELECT b.* FROM bookings b WHERE '.$where.' ORDER BY '.$order.' LIMIT :limit OFFSET :offset',array_merge($params,['limit'=>10,'offset'=>($page-1)*10])); ?>
-<form class="card" method="get"><input type="hidden" name="view" value="<?= e($view) ?>"><div class="grid search sort-search"><label class="field"><span><?= e(t('选择酒店')) ?></span><select name="hotel_id" onchange="this.form.requestSubmit()"><?php foreach(hotels() as $hotel): ?><option value="<?= (int)$hotel['id'] ?>" <?= (int)$hotel['id']===$selectedHotelId?'selected':'' ?>><?= e($hotel['name']) ?></option><?php endforeach; ?></select></label><label class="field"><span><?= e(t('搜索')) ?></span><input name="q" value="<?= e($search) ?>" placeholder="<?= e(t('搜索姓名、护照、联系方式或登记编号')) ?>" maxlength="150"><small class="help"><?= e(t('关键词使用包含匹配；记录量很大时搜索可能变慢。')) ?></small></label><label class="field"><span><?= e(t('入住日期')) ?></span><input type="date" name="date" value="<?= e($date) ?>"></label><label class="field"><span><?= e(t('排序方式')) ?></span><select name="sort" onchange="this.form.requestSubmit()"><option value="latest" <?= $sort==='latest'?'selected':'' ?>><?= e(t('最新登记')) ?></option><option value="arrival" <?= $sort==='arrival'?'selected':'' ?>><?= e(t('到达时间（由早到晚）')) ?></option></select></label></div><div class="actions"><button><?= e(t('搜索')) ?></button><a class="button secondary" href="?<?= e(http_build_query(['view'=>$view,'hotel_id'=>$selectedHotelId,'q'=>$search,'date'=>$date,'sort'=>$sort,'export'=>1])) ?>"><?= e(t('导出CSV')) ?></a><span class="help"><?= e($selectedHotel['name']) ?> · <?= $count ?> <?= e(t('条记录')) ?></span></div></form>
-<?php if($sort==='arrival'): ?><p class="help"><?= e(t('仅显示今天及之后到达的记录。')) ?></p><?php endif; ?>
+<form class="card" method="get"><input type="hidden" name="view" value="<?= e($view) ?>"><?php desk_filters($filters); ?><div class="grid search sort-search"><label class="field"><span><?= e(t('选择酒店')) ?></span><select name="hotel_id" onchange="this.form.requestSubmit()"><?php foreach(hotels() as $hotel): ?><option value="<?= (int)$hotel['id'] ?>" <?= (int)$hotel['id']===$selectedHotelId?'selected':'' ?>><?= e($hotel['name']) ?></option><?php endforeach; ?></select></label><label class="field"><span><?= e(t('搜索')) ?></span><input name="q" value="<?= e($search) ?>" placeholder="<?= e(t('搜索姓名、护照、联系方式或登记编号')) ?>" maxlength="150"><small class="help"><?= e(t('关键词使用包含匹配；记录量很大时搜索可能变慢。')) ?></small></label><label class="field"><span><?= e(t('排序方式')) ?></span><select name="sort" onchange="this.form.requestSubmit()"><option value="latest" <?= $sort==='latest'?'selected':'' ?>><?= e(t('最新登记')) ?></option><option value="arrival" <?= $sort==='arrival'?'selected':'' ?>><?= e(t('到达时间（由早到晚）')) ?></option></select></label></div><div class="actions"><button><?= e(t('搜索')) ?></button><a class="button secondary" href="?<?= e(http_build_query($filters+['export'=>1])) ?>"><?= e(t('导出CSV')) ?></a><span class="help"><?= e($selectedHotel['name']) ?> · <?= $count ?> <?= e(t('条记录')) ?></span></div></form>
+
 <?php if(!$records): ?><div class="card empty"><?= e(t('没有符合条件的记录。')) ?></div><?php endif; ?>
 <?php foreach($records as $booking):$guests=booking_guests((int)$booking['id']); ?>
-<article class="card record"><div class="summary"><div><div class="reference"><?= e($booking['reference']) ?></div><h2><?= e(implode(' · ',array_column($guests,'name'))) ?></h2><div class="meta"><?= e(str_replace('T',' ',$booking['arrival'])) ?> → <?= e(str_replace('T',' ',$booking['departure'])) ?><?= $booking['room']!==''?' · '.e(t('房间号')).' '.e($booking['room']):'' ?></div></div><div class="actions"><a class="button secondary" href="?view=edit&id=<?= (int)$booking['id'] ?>"><?= e(t('编辑')) ?></a><?php foreach($deleted?['restore'=>'恢复','purge'=>'彻底删除']:['delete'=>'删除'] as $act=>$label): ?><form class="inline" method="post" <?= $act==='restore'?'':'data-confirm="'.e(t($act==='purge'?'确认彻底删除记录和文件？无法恢复。':'确认删除？可以在已删除记录中恢复。')).'"' ?>><?= csrf_field() ?><input type="hidden" name="action" value="<?= e($act) ?>"><input type="hidden" name="id" value="<?= (int)$booking['id'] ?>"><button class="<?= $act==='restore'?'secondary':'danger' ?>"><?= e(t($label)) ?></button></form><?php endforeach; ?></div></div>
+<article class="card record"><div class="summary"><div><div class="reference"><?= e($booking['reference']) ?></div><h2><?= e(implode(' · ',array_column($guests,'name'))) ?></h2><div class="meta"><?= e(str_replace('T',' ',$booking['arrival'])) ?> → <?= e(str_replace('T',' ',$booking['departure'])) ?><?= $booking['room']!==''?' · '.e(t('房间号')).' '.e($booking['room']):'' ?></div></div><div class="actions"><a class="button secondary" href="?view=edit&amp;hotel_id=<?= $selectedHotelId ?>&amp;id=<?= (int)$booking['id'] ?>"><?= e(t('编辑')) ?></a><?php foreach($deleted?['restore'=>'恢复','purge'=>'彻底删除']:['delete'=>'删除'] as $act=>$label): ?><form class="inline" method="post" <?= $act==='restore'?'':'data-confirm="'.e(t($act==='purge'?'确认彻底删除记录和文件？无法恢复。':'确认删除？可以在已删除记录中恢复。')).'"' ?>><?= csrf_field() ?><input type="hidden" name="hotel_id" value="<?= $selectedHotelId ?>"><input type="hidden" name="action" value="<?= e($act) ?>"><input type="hidden" name="id" value="<?= (int)$booking['id'] ?>"><button class="<?= $act==='restore'?'secondary':'danger' ?>"><?= e(t($label)) ?></button></form><?php endforeach; ?></div></div>
 <p class="meta"><?= e(t('入住人数')) ?>：<?= $booking['guest_count'] === null ? e(t('未填写')) : (int)$booking['guest_count'].' '.e(t('人')) ?></p>
 <details><summary><?= e(rt('住宿者名簿')) ?></summary>
 <?php $labels=[];foreach($guests as $index=>$guest): $labels[$guest['id']]=roster_guest_label($guest,$index); ?><div class="guest-summary"><h3><?= e($labels[$guest['id']]) ?></h3><div class="details"><?php foreach(['nationality'=>'国籍','passport'=>'护照号码','contact'=>'联系方式','address'=>'地址','sex'=>'性别','age'=>'年龄','previous_place'=>'前一晚住宿地','next_place'=>'下一目的地'] as $key=>$label):$value=$guest[$key];if($key==='nationality')$value=nationality_label($value);if($key==='sex')$value=t(['male'=>'男','female'=>'女','other'=>'其他'][$value]??'未填写'); ?><div><strong><?= e(rt($label)) ?></strong><?= e($value===null||$value===''?t('未填写'):$value) ?></div><?php endforeach; ?></div></div><?php endforeach; ?>
@@ -493,7 +548,7 @@ $count=(int)(rows('SELECT COUNT(*) AS total FROM bookings b WHERE '.$where,$para
 </div>
 <?php endif; ?>
 </details></article>
-<?php endforeach; ?><nav class="pagination"><?php foreach([-1=>'上一页',1=>'下一页'] as $delta=>$label):if($page+$delta>=1&&$page+$delta<=$pages): ?><a class="button secondary" href="?<?= e(http_build_query(['view'=>$view,'q'=>$search,'date'=>$date,'sort'=>$sort,'page'=>$page+$delta])) ?>"><?= e(t($label)) ?></a><?php endif;endforeach; ?><span class="help"><?= $page ?> / <?= $pages ?></span></nav>
+<?php endforeach; ?><nav class="pagination"><?php foreach([-1=>'上一页',1=>'下一页'] as $delta=>$label):if($page+$delta>=1&&$page+$delta<=$pages): ?><a class="button secondary" href="?<?= e(http_build_query($filters+['page'=>$page+$delta])) ?>"><?= e(t($label)) ?></a><?php endif;endforeach; ?><span class="help"><?= $page ?> / <?= $pages ?></span></nav>
 <?php endif; endif; ?>
 <script>document.querySelectorAll('form[data-confirm]').forEach(form=>form.addEventListener('submit',event=>{if(!confirm(form.dataset.confirm))event.preventDefault();}));</script>
 <?php if($authorized): ?>

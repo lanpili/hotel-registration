@@ -1,0 +1,21 @@
+#draftBox { line-height: 1.55; }
+#draftBox p { margin: 0 0 .5rem; }
+#draftBox .check { margin-bottom: .65rem; cursor: pointer; }
+#draftBox .check input { flex: 0 0 18px; accent-color: var(--green); }
+#registration .field, #registration .grid > * { min-width: 0; }
+#registration input, #registration select, #registration textarea { max-width: 100%; font-size: 16px; }
+#registration .guest-card { padding-block: 14px; }
+.guest-card summary { padding: 12px 0; cursor: pointer; color: var(--green); font-weight: 600; }
+.guest-card[open] summary { margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.guest-state { display: inline-block; padding: 4px 8px; border-radius: 6px; font-size: 12px; background: #f7efe0; color: #725021; }
+.guest-state.complete { background: #e5f2e9; color: var(--green); }
+.guest-overview { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: center; justify-content: space-between; margin: 22px 0 12px; color: var(--green); }
+#uploadTotal { font-size: 13px; line-height: 1.5; }
+#uploadTotal.over, .reselect, .guest-error { color: #9a3928; font-weight: 600; }
+#registration [aria-invalid="true"] { border-color: #9a3928; }
+.guest-error { margin: 2px 0; font-size: 13px; }
+@media (max-width: 650px) {
+    .top, .languages { flex-wrap: wrap; }
+    #registration .grid { grid-template-columns: minmax(0,1fr); }
+    #registration .file-previews { grid-template-columns: repeat(auto-fill, minmax(min(145px, 100%), 1fr)); }
+}
