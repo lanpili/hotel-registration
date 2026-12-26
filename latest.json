@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "3.7.3",
+    "version": "3.7.4",
     "min_php": "8.1.34",
-    "size": 174111,
-    "sha256": "3efeeeb70b51158f98345bcfe36b80d903b6240b6cbdd0f0c722b59c21aedaa1",
+    "size": 160234,
+    "sha256": "88bb9226f1e602b41b72296e898667517e7ad9b85c5a9d07b011d28d653d15bf",
     "notes": {
-        "zh": "可选回传登记进度及订单标签，默认关闭。新增后台三语设置说明。停用订单号直连，旧 ?o= 链接失效。保留随机码和固定链接，优先处理订单通知，显示定时任务最近启动时间。升级前备份并替换旧直连入口，升级不会自动启用同步或创建定时任务。",
-        "ja": "登録進捗・予約タグの連携（初期状態は無効）と設定ガイドを追加。予約番号リンク（?o=）を廃止。ランダムリンクと固定リンクは維持。注文通知を優先し、定期処理の最終起動時刻を表示します。更新前にバックアップし、旧リンクを差し替えてください。同期と定期処理は自動設定されません。",
-        "en": "Optional registration progress and tag sync (off by default), with setup guidance. Retires reservation code links (?o=). Random and fixed links remain available. Prioritizes reservation events and shows the latest CLI worker start. Back up and replace old direct links before upgrading. No automatic sync activation or cron installation."
+        "zh": "3.7.4 移除通用出站 Webhook，旧通知设置和待发队列不再使用。升级前停用旧 integration_worker.php 计划任务并保存完整站外备份。只读 API、酒店授权、登记历史及 Hostex 入站订单事件继续保留。\n使用站点账户每 5 分钟执行一次 `php /实际安装目录/hostex_worker.php`。CLI 和网站须使用兼容的 PHP 版本和相同的密钥目录。近期 7 天每小时核对，未来一年每天东京时间 03:00 起分段补漏。任务拥堵或失败时可能延后。访问后台不再驱动同步。最近运行仅表示 CLI 启动，不等于所有任务成功。升级不会替你安装定时任务。\n优化 Hostex 设置、同步反馈和登记进度回传。",
+        "ja": "汎用の送信 Webhook と配信キューを廃止。更新前に完全バックアップを取り、旧配信ジョブを停止してください。Hostex の予約通知と照会 API は継続。hostex_worker.php を5分おきに設定してください。直近7日間は毎時、年間照合は日本時間午前3時から。設定画面と進捗同期も改善。",
+        "en": "Back up first. Retire the legacy outbound webhook job; outgoing settings and delivery queue are removed. Read API and Hostex inbound events remain. Schedule hostex_worker.php every five minutes. Near-term reconciliation hourly, annual horizon daily from 03:00 Tokyo. Updated settings and progress sync."
     }
 }
