@@ -9,7 +9,8 @@ import sys
 import tempfile
 import zipfile
 
-BASE = '5182f29560678fa745de84c8f046f90f933d8a80'
+BASES = [('3.1.8','5182f29560678fa745de84c8f046f90f933d8a80','2'),
+         ('3.5.0','34cc4d43058b7d822089367d6a2845b2fd24d93f','3')]
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1]).resolve()
 feed = json.loads((OUT / 'latest.json').read_text())
@@ -22,7 +23,7 @@ with zipfile.ZipFile(package) as archive:
     manifest = json.loads(archive.read('manifest.json'))
     assert manifest['version'] == version
     allowed = set(manifest['files'])
-    assert {'desk.php','orders.php','monthly.php','languages.php','assets/desk.css'} <= allowed
+    assert {'desk.php','orders.php','orders_panel.php','orders_import.php','monthly.php','languages.php','assets/desk.css'} <= allowed
     assert set(archive.namelist()) == {'manifest.json'} | {'payload/'+n for n in allowed}
     for name in allowed:
         assert not name.startswith(('private/', 'tests/'))
@@ -47,8 +48,8 @@ with tempfile.TemporaryDirectory() as clean:
         assert db.execute('PRAGMA integrity_check').fetchone()==('ok',)
     db.close()
     print(f'Fresh installation {version}: {len(expected)} files, setup screen and empty database OK')
-with tempfile.TemporaryDirectory() as tmp:
-    previous = subprocess.check_output(['git','archive','--format=zip',BASE,'hotel-v3'],cwd=ROOT)
+def upgrade(tmp, old, base, schema):
+    previous = subprocess.check_output(['git','archive','--format=zip',base,'hotel-v3'],cwd=ROOT)
     with zipfile.ZipFile(io.BytesIO(previous)) as code:
         code.extractall(tmp)
     site = Path(tmp) / 'hotel-v3'
@@ -66,10 +67,10 @@ with tempfile.TemporaryDirectory() as tmp:
           INSERT INTO guests(booking_id,name,nationality,address,contact) VALUES(1,'Demo','Japan','Sample','Example');");
         require 'integration.php';integration_emit('registration.created',1);
         $_SESSION=['admin_id'=>1,'auth_stamp'=>'example','csrf'=>'demo'];
-        """)=='3.1.8'
+        """)==old
     db = site/'private/hotel.sqlite'
     with sqlite3.connect(db) as conn:
-        assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==('2',)
+        assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==(schema,)
     conn.close()
     marker=site/'private/files/sample/marker'
     marker.parent.mkdir(parents=True, exist_ok=True)
@@ -92,11 +93,24 @@ with tempfile.TemporaryDirectory() as tmp:
         assert conn.execute("select value from settings where key='integration_api'").fetchone()==('1',)
         assert conn.execute('select count(*) from integration_outbox').fetchone()==(0,)
     conn.close()
-    assert len(list((site/'private/migration-snapshots').glob('schema-2-*.sqlite')))==1
+    assert len(list((site/'private/migration-snapshots').glob('schema-2-*.sqlite')))==int(schema=='2')
     for name in allowed:
         assert (site/name).read_bytes()==(ROOT/'hotel-v3'/name).read_bytes(),name
-    for view in ('home','records','monthly','orders','backup','audit','integration'):
+    for entry in ['orders_import.php','orders.php','orders_panel.php']:
+        stopped=subprocess.run(['php',entry],cwd=site,capture_output=True)
+        assert stopped.returncode==2 and b'retired' in stopped.stderr
+    views=('home','orders','records','monthly','hotels','settings','backup','audit','integration','password')
+    for view in views:
         html=subprocess.run(['php','-d','session.save_path='+tmp,'-r',
              "session_id('upgrade');$_SERVER['REQUEST_METHOD']='GET';$_SERVER['SCRIPT_NAME']='admin.php';$_GET=['view'=>'"+view+"'];require 'admin.php';"],cwd=site,capture_output=True,text=True)
         assert html.returncode==0 and not html.stderr and 'admin-toolbar' in html.stdout and 'card login' not in html.stdout, (view,html.stderr[:400])
-print(f'3.1.8 → {version}: {len(allowed)} OTA payloads, schema 2 → 3, snapshot, records, settings, marker, 7 admin views OK')
+        assert 'view=orders&amp;' not in html.stdout and 'data-kpi=' not in html.stdout
+        if view in ('home','records','orders'):
+            assert 'data-panel="records"' in html.stdout and 'Example' in html.stdout
+        if view in ('monthly','settings','backup'):
+            assert f'data-panel="{view}"' in html.stdout
+    print(f'{old} → {version}: {len(allowed)} OTA payloads, schema {schema} → 3, records, settings, marker, retired imports, {len(views)} admin routes OK')
+
+for old, base, schema in BASES:
+    with tempfile.TemporaryDirectory() as tmp:
+        upgrade(tmp, old, base, schema)

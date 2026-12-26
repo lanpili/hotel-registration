@@ -74,6 +74,26 @@ class Site(unittest.TestCase):
 
 
 class Requests(Site):
+    def test_browser_preference(self):
+        cases=[('ja-JP','ja'),('ko-KR','ko'),('en-GB','en'),('zh','zh-CN'),('zh-HK','zh-TW'),
+               ('ZH_mo','zh-TW'),('zh-TW','zh-TW'),('zh-Hant-US','zh-TW'),('zh-Hans-HK','zh-CN'),
+               ('zh-SG','zh-CN'),('zh-CN','zh-CN'),('de, fr','en'),('','en'),('fr,ko;q=0.8,en;q=0.7','ko'),
+               ('ja;q=0,zh-Hant;q=0.2,ko;q=0.7','ko'),('zh;q=0.5,ja;q=0.5','zh-CN'),('ja;q=bogus,fr','en')]
+        for header,expected in cases:
+            with self.subTest(header=header):
+                with urlopen(Request(self.url+'index.php?hotel=one',headers={'Accept-Language':header}),timeout=4) as page:
+                    doc=page.read().decode()
+                    self.assertEqual(re.search('<html lang="([^"]+)"',doc)[1],expected)
+                    self.assertIn('name="lang" value="'+('zh' if expected=='zh-CN' else expected)+'"',doc)
+
+    def test_link_beats_auto_not_sticky(self):
+        from http.cookiejar import CookieJar
+        from urllib.request import build_opener, HTTPCookieProcessor
+        op=build_opener(HTTPCookieProcessor(CookieJar()))
+        for param,expect in [('&lang=zh-HK','zh-TW'),('&lang=en','en'),('&lang=bad','ja'),('','ja')]:
+            req=Request(self.url+'index.php?hotel=one'+param,headers={'Accept-Language':'ja-JP'})
+            with op.open(req) as response:
+                self.assertIn('lang="'+expect+'"',response.read().decode()[:150])
     def test_extra_languages_use_guest_locale_and_fallback(self):
         result = subprocess.check_output(['php','-r', """
             function guest_locale(string $zh): ?string {return $zh==='已填完' ? 'Demo' : null;}
@@ -171,6 +191,136 @@ class Browser(Site):
         p.select_option('[name="guests[0][passport_mode]"]', 'copy')
         self.attach()
         self.wait_draft()
+
+    def test_new_hotel_link_guest_submit_and_admin_login(self):
+        import secrets
+        p=self.p
+        self.db.execute("INSERT INTO settings VALUES('default_hotel_id','1')")
+        self.db.commit()
+        password=secrets.token_hex(9)
+        p.goto(self.url+'admin.php?lang=en')
+        p.fill('[name=username]','Tester')
+        p.fill('[name=password]',password)
+        p.fill('[name=confirm]',password)
+        p.locator('.login button').click()
+        create=p.locator('form:has([value=add_hotel])')
+        create.locator('[name=name]').fill('Third Hotel')
+        create.locator('[name=slug]').fill('third-hotel')
+        create.locator('button').click()
+        links=p.locator('[data-copy-link]').evaluate_all('els=>els.map(e=>e.dataset.copyLink)')
+        self.assertTrue(any(v.endswith('/index.php') for v in links),links)
+        link=next(v for v in links if v.endswith('/index.php?hotel=third-hotel'))
+        p.set_extra_http_headers({'Accept-Language':'ko-KR'})
+        p.goto(self.url+link.lstrip('/') if link.startswith('/') else link)
+        self.ready()
+        self.assertEqual(p.input_value('[name=hotel]'),'third-hotel')
+        self.assertEqual(p.input_value('[name=lang]'),'ko')
+        self.fill_valid()
+        with p.expect_response('**/submit.php') as response:
+            p.click('#submitButton')
+        self.assertEqual(response.value.headers['content-language'],'ko')
+        p.wait_for_selector('#success')
+        ref=p.inner_text('#successReference')
+        self.assert_one()
+        self.assertEqual(self.db.execute('select hotel_id from bookings').fetchone(),(3,))
+        self.assertEqual(self.db.execute("select value from settings where key='default_hotel_id'").fetchone(),('1',))
+        self.assertTrue(list(self.root.glob('private/files/third-hotel/*.pdf')))
+        p.goto(self.url+'admin.php?view=settings')
+        self.assertEqual(p.locator('html').get_attribute('lang'),'en')
+        p.locator('.settings-logout button').click()
+        p.fill('[name=username]','Tester')
+        p.fill('[name=password]',password)
+        p.locator('.login button').click()
+        p.wait_for_selector('[data-panel=records]')
+        p.select_option('.record-tools select[name=hotel_id]','3')
+        p.wait_for_selector('.record')
+        self.assertIn(ref,p.inner_text('.record'))
+        p.select_option('.record-tools select[name=hotel_id]','1')
+        p.wait_for_selector('.record',state='detached')
+        self.assertNotIn(ref,p.inner_text('body'))
+        self.assertEqual(self.errors,[])
+
+    def test_mobile_admin_five_tabs_and_settings(self):
+        self.db.execute("insert into admins values (1,'Demo','example')")
+        self.db.commit()
+        subprocess.run(['php','-d','session.save_path='+str(self.root),'-r',
+          "session_id('demoadmin');require 'app.php';$_SESSION=['admin_id'=>1,'auth_stamp'=>'example','admin_hotel_id'=>2];"],cwd=self.root,check=True)
+        p=self.p
+        p.context.add_cookies([dict(name='hotel_v3',value='demoadmin',url=self.url)])
+        for width in (320,390,1024):
+            p.set_viewport_size({'width':width,'height':844})
+            for code in ('ja','zh','en'):
+                p.goto(self.url+'admin.php?lang='+code)
+                nav=p.locator('.admin-toolbar a')
+                self.assertEqual(nav.count(),5)
+                self.assertEqual(p.input_value('[name=hotel_id]'),'2')
+                self.assertEqual(len(set(nav.evaluate_all('els=>els.map(e=>e.offsetTop)'))),1)
+                self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'),width)
+                self.assertTrue(p.locator('[name=q]').is_visible())
+                self.assertFalse(p.locator('[name=flag]').is_visible())
+        p.locator('.filter-more summary').click()
+        self.assertTrue(p.locator('[name=flag]').is_visible())
+        p.locator('.admin-toolbar a').last.click()
+        p.wait_for_selector('[data-panel=settings]')
+        self.assertEqual(p.locator('.settings-list a').count(),5)
+        p.locator('.settings-list a[href*="view=audit"]').click()
+        p.wait_for_selector('a[href*="view=settings"]')
+        self.assertEqual(self.errors,[])
+
+    def test_switch_language_warns_before_losing_unsaved_files(self):
+        self.fill_valid()
+        self.confirm=False
+        self.p.locator('.languages a',has_text='日本語').click()
+        self.assertTrue(self.dialogs)
+        self.assertEqual(self.p.locator('.file-preview').count(),1)
+        self.assertEqual(self.p.input_value('[name=lang]'),'en')
+
+    def test_language_switch_remembers_only_manual_choice(self):
+        p=self.p
+        p.set_extra_http_headers({'Accept-Language':'ja-JP'})
+        p.goto(self.url+'index.php?hotel=two')
+        self.ready()
+        self.assertEqual(p.locator('html').get_attribute('lang'),'ja')
+        p.fill('[name=remarks]','Example text')
+        with p.expect_navigation():
+            p.locator('.languages a',has_text='繁中').click()
+        self.ready()
+        self.assertEqual(p.input_value('[name=remarks]'),'Example text')
+        self.assertEqual(p.input_value('[name=hotel]'),'two')
+        self.assertEqual(p.locator('html').get_attribute('lang'),'zh-TW')
+        p.context.clear_cookies(name='hotel_v3')
+        p.goto(self.page_url)
+        self.ready()
+        self.assertEqual(p.locator('html').get_attribute('lang'),'zh-TW')
+        self.assertEqual(p.input_value('[name=remarks]'),'')
+        with p.expect_navigation():
+            p.locator('.languages a',has_text='한국어').click()
+        self.ready()
+        self.assertEqual(p.input_value('[name=lang]'),'ko')
+        p.goto(self.url+'admin.php')
+        self.assertEqual(p.locator('html').get_attribute('lang'),'zh-CN')
+        p.goto(self.page_url)
+        self.ready()
+        self.assertEqual(p.input_value('[name=lang]'),'ko')
+        self.assertEqual(self.db.execute('SELECT count(*) FROM bookings').fetchone(),(0,))
+
+    def test_paused_hotel_language_switch_updates_saved_preference(self):
+        p = self.p
+        self.db.execute("UPDATE hotels SET active=0 WHERE slug='two'")
+        self.db.commit()
+        p.context.add_cookies([dict(name='hotel_guest_lang', value='zh-TW', url=self.url)])
+        paused = self.url + 'index.php?hotel=two&lang=en'
+        self.assertEqual(p.goto(paused).status, 410)
+        self.assertEqual(p.locator('html').get_attribute('lang'), 'zh-TW')
+        with p.expect_navigation() as navigation:
+            p.locator('.languages a', has_text='한국어').click()
+        self.assertEqual(navigation.value.status, 410)
+        self.assertEqual(p.evaluate("new URL(location.href).searchParams.get('hotel')"), 'two')
+        self.assertEqual(p.locator('form').count(), 0)
+        self.assertEqual([c['value'] for c in p.context.cookies() if c['name']=='hotel_guest_lang'], ['ko'])
+        self.assertEqual(p.locator('html').get_attribute('lang'), 'ko')
+        self.assertIn('등록이 중단', p.inner_text('.notice'))
+        self.assertEqual(self.errors, [])
 
     def test_clear_resets_hidden_guests_and_pagehide_does_not_resave(self):
         p = self.p

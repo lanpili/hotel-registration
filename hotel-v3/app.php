@@ -96,10 +96,20 @@ require_once __DIR__.'/desk.php';
 if (!isset($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(32));
 require_once __DIR__.'/languages.php';
 $publicForm=in_array($scriptName,['index.php','submit.php','index','submit'],true);
-$languageKey=$publicForm?'form_language':'lang';
-$language=$_POST['lang']??$_GET['lang']??$_SESSION[$languageKey]??'zh';
-$lang=is_string($language)&&in_array($language,$publicForm?['zh','ja','en','ko','zh-TW']:['zh','ja','en'],true)?$language:'zh';
-$_SESSION[$languageKey]=$lang;
+if($publicForm){
+    // Submit in the language of the displayed form, even if another tab changed.
+    $lang=guest_language_code($_POST['lang']??null)
+        ??guest_language_code($_COOKIE['hotel_guest_lang']??null)
+        ??guest_language_code($_GET['lang']??null)
+        ??guest_browser_language($_SERVER['HTTP_ACCEPT_LANGUAGE']??'');
+    header('Content-Language: '.($lang==='zh'?'zh-CN':$lang));
+    header('Cache-Control: private, no-store');
+    header('Vary: Accept-Language, Cookie',false);
+}else{
+    $language=$_POST['lang']??$_GET['lang']??$_SESSION['lang']??'zh';
+    $lang=in_array($language,['zh','ja','en'],true)?$language:'zh';
+    $_SESSION['lang']=$lang;
+}
 
 function e($v): string { return htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 function query(string $sql, array $values = []): SQLite3Result {
@@ -345,35 +355,26 @@ function head(string $title, bool $backend=false): void {
 }
 function admin_nav(string $current): void {
     $links=[
-        'home'=>['admin.php?view=home',desk_text('概览','概要','Today')],
-        'records'=>['admin.php?view=records',t('登记记录')],
-        'orders'=>['admin.php?view=orders',desk_text('订单核对','予約照合','Bookings')],
-        'monthly'=>['admin.php?view=monthly',desk_text('月度统计','月間集計','Monthly')],
-        'hotels'=>['admin.php?view=hotels',t('酒店管理')],
-        'deleted'=>['admin.php?view=deleted',t('已删除记录')],
-        'backup'=>['admin.php?view=backup',t('完整备份')],
-        'update'=>['admin.php?view=update',t('系统更新')],
-        'integration'=>['admin.php?view=integration',t('外部系统对接')],
-        'audit'=>['admin.php?view=audit',desk_text('操作日志','操作履歴','Activity log')],
-        'password'=>['admin.php?view=password',t('修改密码')],
+        'records'=>[t('登记记录'),desk_text('登记','登録','Records'),'M9 5H6a2 2 0 0 0-2 2v13a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V7a2 2 0 0 0-2-2h-3 M9 3h6v4H9z M8 12h8 M8 16h5'],
+        'roster'=>[rt('住宿者名簿'),desk_text('名簿','名簿','Roster'),'M5 3h14v18H5z M3 8h4 M3 16h4 M14 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M9 16a3 3 0 0 1 6 0'],
+        'monthly'=>[desk_text('月度统计','月間集計','Monthly report'),desk_text('月报','月報','Report'),'M3 4v16h18 M8 15V9 M13 15V4 M18 15v-4'],
+        'hotels'=>[t('酒店管理'),desk_text('酒店','施設','Hotels'),'M3 21h18 M5 21V4h14v17 M9 8h1 M14 8h1 M9 12h1 M14 12h1 M10 21v-5h4v5'],
+        'settings'=>[desk_text('系统设置','システム設定','System settings'),desk_text('设置','設定','Settings'),'M3 6h4 M11 6h10 M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M3 12h10 M17 12h4 M13 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M3 18h4 M11 18h10 M7 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0'],
     ];
-    if(hotels())$links['roster']=['roster_export.php',rt('住宿者名簿')];
-    else unset($links['home'],$links['orders'],$links['monthly'],$links['records'],$links['deleted']);
+    if(!hotels())unset($links['records'],$links['roster'],$links['monthly']);
+    $tab=match($current){'edit','deleted'=>'records',default=>isset($links[$current])?$current:'settings'};
     echo '<nav class="toolbar admin-toolbar" aria-label="'.e(t('后台管理')).'">';
-    $main=['home','records','orders','monthly','roster'];
-    $links=array_replace(array_intersect_key(array_fill_keys($main,null),$links),$links);
-    foreach($links as $tab=>[$href,$label]){
-        if($tab==='hotels'){
-            $heading=in_array($current,$main,true)?desk_text('更多','その他','More'):($links[$current][1]??desk_text('管理','管理','Admin'));
-            echo '<details class="desk-more"'.(!isset($links['home'])?' open':'').'><summary>'.e($heading).'</summary><div class="desk-submenu">';
+    foreach($links as $key=>[$label,$short,$icon]){
+        $url=$key==='roster'?'roster_export.php':'admin.php?view='.$key;
+        if(in_array($key,['records','roster','monthly'],true)&&!empty($_SESSION['admin_hotel_id'])){
+            $url.=(str_contains($url,'?')?'&':'?').'hotel_id='.(int)$_SESSION['admin_hotel_id'];
         }
-        $active=$current===$tab;
-        if(in_array($tab,['home','orders','monthly','records','deleted','roster'],true)&&!empty($_SESSION['admin_hotel_id'])){
-            $href.=(str_contains($href,'?')?'&':'?').'hotel_id='.(int)$_SESSION['admin_hotel_id'];
-        }
-        echo '<a class="button secondary'.($active?' active':'').'" href="'.e($href).'"'.($active?' aria-current="page"':'').'>'.e($label).'</a>';
+        echo '<a class="button secondary" href="'.e($url).'" aria-label="'.e($label).'"'.($tab===$key?' aria-current="page"':'').'>';
+        echo '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'.$icon.'"/></svg>';
+        echo '<span class="long-label">'.e($label).'</span><span class="short-label">'.e($short).'</span></a>';
     }
-    echo '<form class="inline" method="post" action="admin.php">'.csrf_field().'<input type="hidden" name="action" value="logout"><button class="secondary">'.e(t('退出登录')).'</button></form></div></details></nav>';
+    echo '</nav>';
+    if($tab==='settings'&&$current!=='settings')echo '<p><a href="admin.php?view=settings">‹ '.e($links['settings'][0]).'</a></p>';
 }
 function foot(bool $showHotel=true, bool $showMap=true, bool $showAddress=true): void { if($showHotel)hotel_contact_footer($showMap,$showAddress);echo '<footer>Hotel registration · v'.e(APP_VERSION).'</footer></main></body></html>'; }
 function field(string $label,string $name,string $value='',string $type='text',bool $required=false): void {

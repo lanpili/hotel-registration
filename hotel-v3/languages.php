@@ -1,8 +1,33 @@
 <?php
+// Keep the guest form independent of the administrator session.
+function guest_language_code(mixed $value): ?string {
+    if(!is_string($value)||strlen($value)>64)return null;
+    $tag=strtolower(str_replace('_','-',trim($value)));
+    if(!preg_match('/\A(?:ja|en|ko|zh)(?:-[a-z0-9]{1,8})*\z/',$tag))return null;
+    $parts=explode('-',$tag);
+    if($parts[0]!=='zh')return $parts[0];
+    return match($parts[1]??''){
+        'hant','tw','hk','mo'=>'zh-TW',
+        default=>'zh',
+    };
+}
+
+function guest_browser_language(string $header): string {
+    $best='en'; $quality=0;
+    foreach(explode(',',substr($header,0,4096)) as $range){
+        if(!preg_match('/\A\s*([a-z0-9_-]+)\s*(?:;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?\s*\z/i',$range,$m))continue;
+        $code=guest_language_code($m[1]);
+        $q=(float)($m[2]??1);
+        if($code!==null && $q>$quality){$best=$code;$quality=$q;}
+    }
+    return $best;
+}
+
 function guest_locale(string $key):?string {
     global $lang;
     if($lang!=='zh-TW' && $lang!=='ko')return null;
     static $labels=[
+        "切换语言将重新载入页面，未暂存的资料或证件需要重新填写或选择。继续吗？"=>["切換語言會重新載入頁面，未暫存的資料或證件需要重新填寫或選取。繼續嗎？", "언어를 바꾸면 페이지가 새로고침됩니다. 저장되지 않은 정보와 파일은 다시 입력하거나 선택해야 합니다. 계속할까요?"],
         "入住登记"=>["入住登記", "숙박 등록"],
         "由代表者一次填写所有住宿者资料。"=>["請由代表人一次填寫所有住客資料。", "대표자가 모든 투숙객의 정보를 한 번에 입력해 주세요."],
         "此酒店当前已暂停登记，请联系酒店。"=>["此飯店目前暫停登記，請聯絡飯店。", "현재 숙박 등록이 중단되었습니다. 숙소에 문의해 주세요."],

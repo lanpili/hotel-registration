@@ -7,6 +7,7 @@ function guest_text(string $zh,string $ja,string $en): string {
 
 function guest_messages(): array {
     $messages = [
+        'switchWarning'=>['切换语言将重新载入页面，未暂存的资料或证件需要重新填写或选择。继续吗？','言語を変更するとページが再読み込みされます。未保存の情報や書類は再入力・再選択が必要です。続けますか？','Changing language reloads the page. Unsaved details and files will need to be entered or selected again. Continue?'],
         'receiptOnly'=>['无法暂存资料。本标签页仅保留回执查询凭据，请在确认登记前不要关闭。','入力内容は保存できません。このタブでは受付確認用の情報のみ保持します。受付確認まで閉じないでください。','Drafts unavailable. Only the receipt lookup is kept in this tab. Keep it open until registration is confirmed.'],
         'staleDraft' => ['此登记已在其他标签页更改，请刷新后核对。','別のタブで内容が変更されました。再読み込みして確認してください。','This draft changed in another tab. Reload to check the latest registration.'],
         'review' => ['请确认以下资料无误后提交。','次の内容を確認のうえ送信してください。','Please check the details below before submitting.'],

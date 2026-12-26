@@ -81,18 +81,21 @@ class Desk(unittest.TestCase):
             self.php("session_id('desk');$_SERVER['REQUEST_METHOD']='GET';parse_str('view=monthly&xlsx=1&hotel_id=1&scope="+scope+"',$_GET);ob_start(static fn($data)=>substr($data,0,2));require 'admin.php';")
         self.assertEqual(self.db.execute(audit).fetchall(),[(1,),(None,)])
 
-    def test_home(self):
+    def test_records_landing(self):
         self.stays()
         self.db.execute("update bookings set arrival=date('now','+9 hours')||'T16:00',departure=date('now','+9 hours','+1 day')||'T11:00'")
         self.db.execute("update guests set name='Same' where booking_id<>2")
         self.db.commit()
         home=self.get()
-        self.assertIn('desk-home',home[:3500])
-        self.assertIn('data-kpi="arrival">3<',home)
-        self.assertIn('data-kpi="duplicate">2<',home)
+        self.assertEqual(home.count('class="card record"'),3)
+        self.assertIn('Same',home)
+        for query in ('', 'view=home', 'view=orders'):
+            page=self.get(query)
+            self.assertEqual(page.count('class="card record"'),3)
+            for retired in ['desk-home','data-kpi=','data-panel="orders"','orders_file','view=orders&amp;hotel_id']:
+                self.assertFalse(retired in page,retired)
         self.assertEqual(self.get('view=records&flag=duplicate').count('class="card record"'),2)
         self.assertEqual(self.get('view=records&flag=missing').count('class="card record"'),3)
-        self.assertNotIn('Same',home)
         self.assertNotIn('desk-home',self.get('view=records'))
 
     def test_delivery(self):
@@ -133,25 +136,60 @@ class Desk(unittest.TestCase):
 
     def test_menu(self):
         page=self.get()
-        for link in ['view=orders','view=monthly','view=audit','roster_export.php','assets/desk.css']:
+        for link in ['view=records','view=monthly','view=hotels','view=settings','roster_export.php','assets/desk.css']:
             self.assertTrue(link in page,link)
         self.assertIn('한국',self.php("$_SERVER['SCRIPT_NAME']='index.php';$_GET=['hotel'=>'one','lang'=>'ko'];require 'app.php';echo nationality_label('South Korea');"))
         self.assertEqual(self.php("require 'app.php';echo normalize_nationality('日本國').'/'.normalize_nationality('일본');"),'Japan/Japan')
 
     def test_protected_views(self):
-        for view in ['orders','monthly','audit','backup','integration','home']:
+        for view in ['settings','orders','monthly','audit','backup','integration','home']:
             html=self.php("session_id('noauth');$_SERVER['REQUEST_METHOD']='GET';$_GET=['view'=>'"+view+"','xlsx'=>1];require 'admin.php';")
             self.assertIn('card login',html[:1300]);self.assertNotIn('desk-home',html)
-        for v in ['monthly','orders','backup']:
+        for v in ['monthly','settings','backup']:
             html=self.get('view='+v+'&hotel_id=2')
             self.assertTrue('data-panel="'+v+'"' in html,v)
 
     def test_navigation_density(self):
         records=self.get('view=records')
-        self.assertEqual(records.count('<details class="desk-more"'),1)
+        nav=records.split('toolbar admin-toolbar',1)[1].split('</nav>')[0]
+        self.assertEqual(nav.count('<a '),5)
+        for k in ['view=home','view=orders','view=integration','view=audit','view=backup']:
+            self.assertFalse(k in nav,k)
+        self.assertIn('view=deleted&amp;hotel_id=1',records)
+        self.assertIn('name="hotel_id"',records)
+        self.assertIn('name="date"',records)
+        self.assertIn('name="q"',records)
+        self.assertIn('name="flag"',records)
+        settings=self.get('view=settings')
+        self.assertTrue('备份与恢复' in settings)
+        for k in ['view=backup','view=integration','view=update','view=password','view=audit','value="logout"','value="save_system_name"']:
+            self.assertTrue(k in settings,k)
         self.assertIn('view=records&amp;hotel_id=1',records)
         self.assertTrue('view=edit&amp;hotel_id=1&amp;id=1' in self.get_after_seed())
 
     def get_after_seed(self):
         self.stays()
         return self.get('view=records')
+    def test_empty_install_starts_at_hotels(self):
+        self.db.execute('delete from hotels')
+        self.db.commit()
+        page=self.get()
+        self.assertTrue('value="add_hotel"' in page)
+        self.assertTrue('view=settings' in page)
+        self.assertFalse('view=monthly' in page)
+
+    def test_retired_routes_cannot_modify_snapshots(self):
+        self.db.execute("insert into settings values('integration_orders_1','legacy')")
+        self.db.commit()
+        snapshot=self.site/'private/orders/1-legacy.json'
+        snapshot.parent.mkdir()
+        snapshot.write_bytes(b'{"legacy":true}')
+        for action in ('orders_import','orders_clear'):
+            result=self.get('view=orders&hotel_id=1',dict(action=action,hotel_id=1,csrf='demo'))
+            self.assertFalse('orders_file' in result)
+        self.assertEqual(self.db.execute("select value from settings where key='integration_orders_1'").fetchone(),('legacy',))
+        self.assertEqual(self.db.execute('select count(*) from admin_audit').fetchone(),(0,))
+        result=subprocess.run(['php','orders_import.php','1','-'],cwd=self.site,input=b'{}',capture_output=True)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn(b'retired',result.stderr)
+        self.assertEqual(snapshot.read_bytes(),b'{"legacy":true}')

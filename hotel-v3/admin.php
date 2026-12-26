@@ -9,10 +9,12 @@ require_once __DIR__.'/integration.php';
 require_once __DIR__.'/delivery.php';
 header('Cache-Control: no-store');
 $message='';$error=false;
-$view=is_string($_GET['view']??null)?$_GET['view']:(isset($_GET['date'])||isset($_GET['q'])||isset($_GET['sort'])||isset($_GET['export'])||isset($_GET['page'])?'records':'home');
-if($view==='settings')$view='hotels';
+$view=$_GET['view']??'records';
+if(!in_array($view,['records','deleted','edit','hotels','monthly','settings','backup','update','password','integration','audit'],true))$view='records';
 $hasHotels=(bool)rows('SELECT id FROM hotels LIMIT 1');
-if(!$hasHotels&&in_array($view,['home','orders','monthly','records','deleted'],true))$view='hotels';
+if(!$hasHotels&&in_array($view,['records','deleted','edit','monthly'],true))$view='hotels';
+// Do not propagate retired views through the language switcher.
+if(isset($_GET['view'])&&$_GET['view']!==$view)$_GET['view']=$view;
 $action=$_POST['action']??'';
 $hasAdmin=(int)$db->querySingle('SELECT COUNT(*) FROM admins')>0;
 if($_SERVER['REQUEST_METHOD']==='POST'){
@@ -29,7 +31,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             if($db->changes()!==1)throw new RuntimeException(t('管理员已设置，请登录。'));
             session_regenerate_id(true);$_SESSION['admin_id']=$db->lastInsertRowID();$_SESSION['auth_stamp']=$hash;
             unset($_SESSION['admin_hotel_id']);desk_log('setup');
-            header('Location: admin.php?view=settings');exit;
+            header('Location: admin.php?view=hotels');exit;
         }elseif($action==='login'){
             $address=(string)($_SERVER['REMOTE_ADDR']??'unknown');
             $throttle=rows('SELECT * FROM login_throttle WHERE address=:address',['address'=>$address])[0]??['failures'=>0,'blocked_until'=>0];
@@ -50,15 +52,8 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             if($action==='logout'){desk_log('logout');$_SESSION=[];session_destroy();header('Location: admin.php');exit;}
             $auditBooking=null;
             if(in_array($action,['manage_files','assign_file','delete_file','add_roster_guest','edit','delete','restore','purge'],true))$auditBooking=require_booking_hotel((int)($_POST['id']??0));
-            if(in_array($action,['orders_import','orders_clear'],true)){
-                $view='orders';$orderHotel=(int)($_POST['hotel_id']??0);
-                if($orderHotel<1||!rows('SELECT id FROM hotels WHERE id=:id',['id'=>$orderHotel])||
-                   (isset($_GET['hotel_id'])&&(int)$_GET['hotel_id']!==$orderHotel))throw new RuntimeException(t('输入内容过长或格式错误。'));
-                $_GET['hotel_id']=$orderHotel;
-                require_once __DIR__.'/orders.php';
-                orders_action($action,$orderHotel);
-                $message=t('操作完成。');
-            }elseif(is_string($action)&&str_starts_with($action,'backup_extra_')){
+            if(is_string($action)&&str_starts_with($action,'orders_')){http_response_code(410);exit;}
+            if(is_string($action)&&str_starts_with($action,'backup_extra_')){
                 // The transfer handler audits successful exports, downloads and restores.
                 // A transport chunk is not a separate administrator operation.
                 $view='backup';backup_action($action);
@@ -66,7 +61,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 $systemName=input($_POST,'system_name',100);
                 if($systemName==='')throw new RuntimeException(t('系统名称不能为空。'));
                 query('INSERT INTO settings(key,value) VALUES(:key,:value) ON CONFLICT(key) DO UPDATE SET value=excluded.value',['key'=>'system_name','value'=>$systemName]);
-                $view='hotels';$message=t('系统名称已保存。');
+                $view='settings';$message=t('系统名称已保存。');
             }elseif($action==='add_hotel'||$action==='save_hotel'){
                 $id=(int)($_POST['id']??0);$name=input($_POST,'name',100);$slug=input($_POST,'slug',60);
                 if($name==='')throw new RuntimeException(t('酒店名称不能为空。'));
@@ -307,7 +302,6 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 $auditHotel=$auditBooking['hotel_id']??null;
                 if(in_array($action,['activate_hotel','deactivate_hotel','delete_hotel','save_hotel'],true))$auditHotel=$id;
                 elseif($action==='add_hotel')$auditHotel=$newHotelId;
-                elseif(in_array($action,['orders_import','orders_clear'],true))$auditHotel=$orderHotel;
                 desk_log($action,$auditHotel,$auditBooking['id']??null,$error?'error':'ok');
             }
         }
@@ -317,7 +311,7 @@ $authorized=admin();
 if($authorized && !empty($_SESSION['update_success'])){$message=t('更新完成。').' v'.$_SESSION['update_success'];unset($_SESSION['update_success']);}
 if($authorized){
     run_auto_backup();
-    if($view==='home'||$view==='integration'){
+    if(in_array($view,['records','integration'],true)){
         try{desk_trim_delivered();}catch(Throwable){error_log('Hotel: delivery log cleanup failed');}
     }
 }
@@ -377,16 +371,11 @@ if(!$authorized): ?>
 <?php field('账号','username','','text',true); field('密码','password','','password',true); if(!$hasAdmin)field('确认密码','confirm','','password',true); ?>
 </div><div class="actions"><button type="submit"><?= e(t($hasAdmin?'登录':'创建管理员')) ?></button><?php if($hasHotels): ?><a href="index.php"><?= e(t('入住登记')) ?></a><?php endif; ?></div></form></section>
 <?php else: ?>
-<?php admin_nav($view==='edit'?'records':$view);desk_queue_alert(); ?>
+<?php admin_nav($view);desk_queue_alert(); ?>
 <?php if(!empty($_SESSION['audit_failed'])){notice(desk_text('有操作未能写入日志。','操作履歴を保存できませんでした。','An audit entry could not be saved.'),true);unset($_SESSION['audit_failed']);} ?>
-<?php if($view==='home'):
-    require_once __DIR__.'/orders.php';desk_home($selectedHotelId);
-elseif($view==='orders'): ?>
-<div data-panel="orders"><?php require_once __DIR__.'/orders.php';orders_panel($selectedHotelId); ?></div>
-<?php elseif($view==='monthly'): ?>
+<?php if($view==='monthly'): ?>
 <div data-panel="monthly"><?php require_once __DIR__.'/monthly.php';monthly_panel($selectedHotelId); ?></div>
 <?php elseif($view==='audit'):desk_audit();elseif($view==='hotels'): ?>
-<section class="card"><h2><?= e(t('系统名称')) ?></h2><p class="help"><?= e(t('后台页眉显示名称；不影响客人看到的酒店名称。')) ?></p><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="save_system_name"><div class="grid"><label class="field"><span><?= e(t('系统名称')) ?></span><input type="text" name="system_name" value="<?= e(setting('system_name')) ?>" maxlength="100"></label></div><div class="actions"><button class="secondary"><?= e(t('保存')) ?></button></div></form></section>
 <section class="card"><h2><?= e(t('酒店管理')) ?></h2><p class="help"><?= e(t('可使用同一管理员账号管理多家酒店。每家酒店有独立登记链接、资料和照片目录。')) ?></p><?php if(!$hasHotels): ?><p class="notice"><?= e(t('尚未添加酒店。请先添加第一家酒店；它将使用原登记链接。')) ?></p><?php endif; ?>
 <h3><?= e(t('添加酒店')) ?></h3><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="add_hotel"><div class="grid"><?php field('酒店名称','name');field('链接名称','slug'); ?><small class="help full"><?= e(t('链接名称请用英文小写、数字和短横线，例如 kuramae；链接：')) ?> <?= e(current_script_directory()) ?>/index.php?hotel=…</small><?php field('酒店地址','address');field('酒店电话','phone'); ?><label class="field"><span><?= e(t('Google地图链接')) ?></span><input type="url" name="map_url"></label><label class="field full"><span><?= e(t('地图嵌入代码')) ?></span><textarea name="map_embed"></textarea></label></div><div class="actions"><button><?= e(t('添加酒店')) ?></button></div></form></section>
 <?php $hotelList=hotels();$defaultHotelId=default_hotel_id();foreach($hotelList as $hotel): $hotelId=(int)$hotel['id'];$bookingCount=(int)rows('SELECT COUNT(*) AS total FROM bookings WHERE hotel_id=:id',['id'=>$hotelId])[0]['total'];$isDefault=$hotelId===$defaultHotelId;$isActive=(int)$hotel['active']===1; ?>
@@ -401,11 +390,9 @@ elseif($view==='orders'): ?>
 <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="save_hotel"><input type="hidden" name="id" value="<?= $hotelId ?>"><div class="grid"><?php field('酒店名称','name',$hotel['name']); ?><label class="field"><span><?= e(t('链接名称')) ?></span><input value="<?= e($isDefault?t('原链接'):$hotel['slug']) ?>" readonly><small class="help"><?= e(t($isDefault?'此酒店继续使用原登记链接。':'创建后不可修改，避免旧登记链接失效。')) ?></small></label><?php field('酒店地址','address',$hotel['address']);field('酒店电话','phone',$hotel['phone']); ?><label class="field"><span><?= e(t('Google地图链接')) ?></span><input type="url" name="map_url" value="<?= e($hotel['map_url']) ?>"></label><label class="field full"><span><?= e(t('地图嵌入代码')) ?></span><textarea name="map_embed"><?= e($hotel['map_embed']) ?></textarea></label></div><div class="actions"><button class="secondary"><?= e(t('保存')) ?></button></div></form></section>
 <?php endforeach; ?>
 <script>document.querySelectorAll('[data-copy-link]').forEach(button=>button.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(button.dataset.copyLink);const old=button.textContent;button.textContent=<?= json_encode(t('已复制'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;setTimeout(()=>button.textContent=old,1600);}catch(error){window.prompt(<?= json_encode(t('复制链接'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,button.dataset.copyLink);}}));</script>
-<?php elseif($view==='settings'): ?>
-<section class="card"><h2><?= e(t('酒店设置')) ?>：<?= e(current_hotel()['name']) ?></h2><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="settings"><input type="hidden" name="hotel_id" value="<?= (int)current_hotel()['id'] ?>"><div class="grid"><?php field('酒店名称','hotel_name',current_hotel()['name']);field('酒店电话','hotel_phone',current_hotel()['phone']);field('酒店地址','hotel_address',current_hotel()['address']); ?>
-<label class="field"><span><?= e(t('Google地图链接')) ?></span><input type="url" name="hotel_map_url" value="<?= e(current_hotel()['map_url']) ?>" maxlength="2048" placeholder="https://maps.app.goo.gl/…"></label>
-<label class="field full"><span><?= e(t('地图嵌入代码')) ?></span><textarea name="hotel_map_embed" maxlength="8000"><?= e(current_hotel()['map_embed']) ?></textarea><small class="help"><?= e(t('在Google地图中找到酒店，点击分享→嵌入地图→复制HTML，粘贴到这里。也可以只粘贴嵌入链接。')) ?></small></label>
-</div><div class="actions"><button><?= e(t('保存')) ?></button></div></form></section>
+<?php elseif($view==='settings'):desk_settings(); ?>
+<section class="card"><h2><?= e(t('系统名称')) ?></h2><p class="help"><?= e(t('后台页眉显示名称；不影响客人看到的酒店名称。')) ?></p><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="save_system_name"><div class="grid"><label class="field"><span><?= e(t('系统名称')) ?></span><input type="text" name="system_name" value="<?= e(setting('system_name')) ?>" maxlength="100"></label></div><div class="actions"><button class="secondary"><?= e(t('保存')) ?></button></div></form></section>
+<form class="settings-logout" method="post" action="admin.php"><?= csrf_field() ?><input type="hidden" name="action" value="logout"><button class="secondary"><?= e(t('退出登录')) ?></button></form>
 <?php elseif($view==='integration'): ?>
 <?php define('HOTEL_ADMIN_GUIDE', true); require __DIR__.'/webhook_guide.php'; ?>
 <section class="card integration"><h2><?= e(t('外部系统对接')) ?></h2><p class="help"><?= e(t('GET API 仅返回记录事实；新安装保持关闭。测试事件只有管理员主动触发时才会投递。')) ?></p>
@@ -524,7 +511,7 @@ if($booking): $editGuests=booking_guests((int)$booking['id']);$guestLabels=[];fo
 <script>document.getElementById('fileUploadForm').addEventListener('submit',event=>{if(!hotelUploads.ready()){event.preventDefault();return;}const files=hotelUploads.files();if(!files.length || (event.target.elements.replacement_id.value!=='0' && files.length!==1)){event.preventDefault();document.getElementById('feedback').textContent=<?= json_encode(t('替换时请选择一份文件；补传可选择多份。'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;document.getElementById('feedback').hidden=false;return;}const transfer=new DataTransfer();for(const file of files)transfer.items.add(file);document.getElementById('passportFiles').files=transfer.files;event.target.elements.upload_count.value=String(files.length);});</script>
 <?php endif; else:
 $count=(int)(rows('SELECT COUNT(*) AS total FROM bookings b WHERE '.$where,$params)[0]['total']??0);$pages=max(1,(int)ceil($count/10));$page=min($pages,max(1,(int)($_GET['page']??1)));$records=rows('SELECT b.* FROM bookings b WHERE '.$where.' ORDER BY '.$order.' LIMIT :limit OFFSET :offset',array_merge($params,['limit'=>10,'offset'=>($page-1)*10])); ?>
-<form class="card" method="get"><input type="hidden" name="view" value="<?= e($view) ?>"><?php desk_filters($filters); ?><div class="grid search sort-search"><label class="field"><span><?= e(t('选择酒店')) ?></span><select name="hotel_id" onchange="this.form.requestSubmit()"><?php foreach(hotels() as $hotel): ?><option value="<?= (int)$hotel['id'] ?>" <?= (int)$hotel['id']===$selectedHotelId?'selected':'' ?>><?= e($hotel['name']) ?></option><?php endforeach; ?></select></label><label class="field"><span><?= e(t('搜索')) ?></span><input name="q" value="<?= e($search) ?>" placeholder="<?= e(t('搜索姓名、护照、联系方式或登记编号')) ?>" maxlength="150"><small class="help"><?= e(t('关键词使用包含匹配；记录量很大时搜索可能变慢。')) ?></small></label><label class="field"><span><?= e(t('排序方式')) ?></span><select name="sort" onchange="this.form.requestSubmit()"><option value="latest" <?= $sort==='latest'?'selected':'' ?>><?= e(t('最新登记')) ?></option><option value="arrival" <?= $sort==='arrival'?'selected':'' ?>><?= e(t('到达时间（由早到晚）')) ?></option></select></label></div><div class="actions"><button><?= e(t('搜索')) ?></button><a class="button secondary" href="?<?= e(http_build_query($filters+['export'=>1])) ?>"><?= e(t('导出CSV')) ?></a><span class="help"><?= e($selectedHotel['name']) ?> · <?= $count ?> <?= e(t('条记录')) ?></span></div></form>
+<?php desk_filters($filters,$count,$selectedHotel['name']); ?>
 
 <?php if(!$records): ?><div class="card empty"><?= e(t('没有符合条件的记录。')) ?></div><?php endif; ?>
 <?php foreach($records as $booking):$guests=booking_guests((int)$booking['id']); ?>

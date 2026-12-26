@@ -304,6 +304,32 @@ async function checkReceipt(){
     }catch{if(generation===epoch)showError(copy.unconfirmed);}
     finally{busy(false);}
 }
+// A language in a shared URL is a hint, not a saved user preference.
+for(const link of document.querySelectorAll('.guest-site .languages a')){
+    link.addEventListener('click',async event=>{
+        if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;
+        event.preventDefault();
+        if(submitButton.disabled||restoringDraft)return;
+        const code=new URL(link.href).searchParams.get('lang');
+        if(!['zh','zh-TW','ko','ja','en'].includes(code))return;
+        const remember=()=>{
+            const path=new URL('.',location.href).pathname;
+            try{document.cookie=`hotel_guest_lang=${code}; Path=${path}; Max-Age=15552000; SameSite=Lax`+
+                (location.protocol==='https:'?'; Secure':'');}catch{/* The link also carries the chosen language. */}
+        };
+        if(code===form.elements.lang.value){remember();return;}
+        if(cards.some(entry=>!entry.uploads.ready())){showError(copy.pending);return;}
+        if((receiptOnly&&dirty || !saveFiles.checked&&uploadSummary().files.length) && !confirm(copy.switchWarning))return;
+        busy(true);
+        clearTimeout(draftTimer);
+        try{
+            await saveDraft();
+            dirty=false;
+            remember();
+            location.assign(link.href);
+        }catch(error){busy(false);showError(draftFailure(error));}
+    });
+}
 checkButton.addEventListener('click',checkReceipt);
 busy(true);
 restoreDraft().finally(()=>busy(false));

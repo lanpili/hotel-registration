@@ -1,0 +1,5 @@
+{
+    "zh": "登录直接进入登记记录，简化为登记、名簿、月报、酒店和设置五项。移除经营概览、订单核对及导入；旧快照不主动删除，如已安排导入任务请停用。客人登记页自动匹配五种语言，手动选择优先。各酒店链接保持不变。3.5.0 数据库结构不变；3.1.8 升级会迁移至结构 3，请先停写并核验备份。",
+    "ja": "ログイン後は登録一覧を表示し、メニューを5項目に整理。営業概要・予約照合・予約データ取込を廃止しました。既存データは削除しません。取込ジョブは停止してください。宿泊者画面はブラウザーに応じて5言語を自動選択し、手動選択を優先。施設別URLに変更はありません。3.5.0からはDB変更なし。3.1.8からは構造3へ移行します。更新前に書き込みを停止し、バックアップを確認してください。",
+    "en": "Open registrations on sign-in with five main sections. Retire the operations overview, order matching and imports. Existing snapshots are left untouched; disable any scheduled import jobs. Guest forms match five browser languages, with manual selection taking priority. Property links are unchanged. No schema change from 3.5.0. Updates from 3.1.8 migrate to schema 3. Pause writes and verify backups first."
+}

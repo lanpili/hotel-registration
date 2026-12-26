@@ -3,7 +3,28 @@ require __DIR__ . '/app.php';
 require_once __DIR__ . '/uploads.php';
 require_once __DIR__ . '/guest_messages.php';
 $guestText=guest_messages();
-if((int)current_hotel()['active']!==1){http_response_code(410);head('入住登记');notice(t('此酒店当前已暂停登记，请联系酒店。'),true);foot();exit;}
+if((int)current_hotel()['active']!==1){
+    http_response_code(410);
+    head('入住登记');
+    notice(t('此酒店当前已暂停登记，请联系酒店。'),true);
+    ?>
+    <script>
+    // Paused pages have no form or guest.js. Remember only a manual switch before navigation.
+    for(const link of document.querySelectorAll('.guest-site .languages a')){
+        link.addEventListener('click',event=>{
+            if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;
+            const code=new URL(link.href).searchParams.get('lang');
+            if(!['zh','zh-TW','ko','ja','en'].includes(code))return;
+            const path=new URL('.',location.href).pathname;
+            try{document.cookie=`hotel_guest_lang=${code}; Path=${path}; Max-Age=15552000; SameSite=Lax`+
+                (location.protocol==='https:'?'; Secure':'');}catch{/* The link still carries the language. */}
+        });
+    }
+    </script>
+    <?php
+    foot();
+    exit;
+}
 $reference = strtoupper(bin2hex(random_bytes(16)));
 $formIssuedAt = time();
 $formSignature = registration_form_signature($reference,(int)current_hotel()['id'],$formIssuedAt);

@@ -35,23 +35,49 @@ function desk_overnight(array &$params,string $day): string {
     $params['d1']=$day.'T23:59';
     return ' AND b.arrival<=:d2 AND b.departure>:d1 AND substr(b.arrival,1,10)<substr(b.departure,1,10)';
 }
-function desk_filters(array $filters): void {
-    $today=new DateTimeImmutable('today');
-    $quick=[
-        [desk_text('今天','今日','Today'),$today,$today],
-        [desk_text('明天','明日','Tomorrow'),$today->modify('+1 day'),$today->modify('+1 day')],
-        [desk_text('本周','今週','This week'),$today->modify('monday this week'),$today->modify('sunday this week')],
-        [desk_text('本月','今月','This month'),$today->modify('first day of this month'),$today->modify('last day of this month')],
-    ]; ?>
-    <div class="quick-links"><?php foreach($quick as [$label,$first,$last]): ?>
-      <a href="?<?= e(http_build_query(['date'=>$first->format('Y-m-d'),'end'=>$first==$last?'':$last->format('Y-m-d')]+$filters)) ?>"><?= e($label) ?></a>
-    <?php endforeach; ?><a href="?<?= e(http_build_query(['date'=>'','end'=>'','q'=>'','flag'=>'']+$filters)) ?>"><?= desk_text('重置','リセット','Reset') ?></a></div>
-    <div class="grid">
-      <label class="field"><?= desk_text('登记状态','登録状況','Record status') ?><select name="flag"><?php foreach(desk_flags() as $key=>$label): ?><option value="<?= $key ?>" <?= $filters['flag']===$key?'selected':'' ?>><?= e($label) ?></option><?php endforeach; ?></select></label>
-      <label class="field"><?= desk_text('日期类型' ,'日付の種類','Date type') ?><select name="mode"><?php foreach(desk_modes() as $value=>$label): ?><option value="<?= $value ?>" <?= $filters['mode']===$value?'selected':'' ?>><?= e($label) ?></option><?php endforeach; ?></select></label>
-      <label class="field"><?= desk_text('日期','日付','Date') ?><input type="date" name="date" value="<?= e($filters['date']) ?>"></label>
-      <label class="field"><?= desk_text('至（可选）','終了日（任意）','Through (optional)') ?><input type="date" name="end" value="<?= e($filters['end']) ?>"></label>
-    </div>
+function desk_filters(array $filters,int $count,string $hotelName): void {
+    $deleted=$filters['view']==='deleted';
+    $advanced=$filters['flag']!==''||$filters['mode']!=='arrival'||$filters['end']!==''||$filters['sort']!=='latest';
+    $hotelId=(int)$filters['hotel_id']; ?>
+    <form class="card record-tools" method="get" data-panel="records">
+      <input type="hidden" name="view" value="<?= e($filters['view']) ?>">
+      <div class="desk-title"><h2><?= e(t($deleted?'已删除记录':'登记记录')) ?></h2>
+        <a href="?view=<?= $deleted?'records':'deleted' ?>&amp;hotel_id=<?= $hotelId ?>"><?= e(t($deleted?'登记记录':'已删除记录')) ?></a>
+      </div>
+      <div class="grid filter-main">
+        <label class="field"><?= e(t('选择酒店')) ?><select name="hotel_id" onchange="this.form.requestSubmit()">
+          <?php foreach(hotels() as $h): ?><option value="<?= (int)$h['id'] ?>" <?= (int)$h['id']===$hotelId?'selected':'' ?>><?= e($h['name']) ?></option><?php endforeach; ?>
+        </select></label>
+        <label class="field"><?= $filters['mode']==='arrival'?desk_text('入住日期','到着日','Arrival date'):desk_text('日期','日付','Date') ?><input type="date" name="date" value="<?= e($filters['date']) ?>"></label>
+        <label class="field"><?= e(t('搜索')) ?><input name="q" type="search" value="<?= e($filters['q']) ?>" placeholder="<?= e(t('搜索姓名、护照、联系方式或登记编号')) ?>" maxlength="150"></label>
+      </div>
+      <details class="filter-more" <?= $advanced?'open':'' ?>><summary><?= desk_text('更多筛选','絞り込み','More filters') ?></summary>
+        <div class="grid">
+          <label class="field"><?= desk_text('日期类型','日付の種類','Date type') ?><select name="mode"><?php foreach(desk_modes() as $key=>$label): ?><option value="<?= $key ?>" <?= $filters['mode']===$key?'selected':'' ?>><?= e($label) ?></option><?php endforeach; ?></select></label>
+          <label class="field"><?= desk_text('至（可选）','終了日（任意）','Through (optional)') ?><input type="date" name="end" value="<?= e($filters['end']) ?>"></label>
+          <label class="field"><?= desk_text('登记状态','登録状況','Record status') ?><select name="flag"><?php foreach(desk_flags() as $key=>$label): ?><option value="<?= $key ?>" <?= $filters['flag']===$key?'selected':'' ?>><?= e($label) ?></option><?php endforeach; ?></select></label>
+          <label class="field"><?= e(t('排序方式')) ?><select name="sort"><option value="latest"><?= e(t('最新登记')) ?></option><option value="arrival" <?= $filters['sort']==='arrival'?'selected':'' ?>><?= e(t('到达时间（由早到晚）')) ?></option></select></label>
+        </div>
+      </details>
+      <div class="actions"><button><?= e(t('搜索')) ?></button>
+        <a class="button secondary" href="?view=<?= $filters['view'] ?>&amp;hotel_id=<?= $hotelId ?>"><?= desk_text('重置','リセット','Reset') ?></a>
+        <button class="secondary" name="export" value="1"><?= e(t('导出CSV')) ?></button>
+      </div>
+      <p class="help"><?= e($hotelName) ?> · <?= $count ?> <?= e(t('条记录')) ?></p>
+    </form>
+    <?php
+}
+
+function desk_settings(): void {
+    require_admin();
+    $links=['backup'=>desk_text('备份与恢复','バックアップと復元','Backup and restore'),'update'=>t('系统更新'),'password'=>t('修改密码'),
+        'integration'=>t('外部系统对接'),'audit'=>desk_text('操作日志','操作履歴','Activity log')]; ?>
+    <section class="card settings-list" data-panel="settings">
+      <h2><?= desk_text('系统设置','システム設定','System settings') ?></h2>
+      <?php foreach($links as $key=>$label): ?>
+        <a href="admin.php?view=<?= $key ?>"><?= e($label) ?><span aria-hidden="true">›</span></a>
+      <?php endforeach; ?>
+    </section>
     <?php
 }
 
@@ -137,49 +163,6 @@ function desk_flag_sql(string $flag):string {
         default=>'1',
     };
 }
-function desk_home(int $selected): void {
-    require_admin();
-    $today=date('Y-m-d'); $tomorrow=date('Y-m-d',strtotime('+1 day'));
-    $flags=desk_flags();$hotels=hotels();
-    usort($hotels,static fn($a,$b)=>($b['id']===$selected)<=>($a['id']===$selected)); ?>
-    <div class="desk-home">
-    <div class="desk-title"><h1><?= desk_text('今日概览','本日の概要','Today') ?></h1><time><?= e($today) ?> · JST</time></div>
-    <p class="help"><?= desk_text('按预计日期统计登记组数，不代表订单或实际入住。点击数字查看明细。','予定日ごとの登録件数です。予約数や実績ではありません。件数から詳細へ。','Registration groups by scheduled date, not reservations or actual arrivals. Select a count to inspect.') ?></p>
-    <div class="desk-grid">
-    <?php foreach($hotels as $h):
-        $id=(int)$h['id'];
-        $range="b.arrival BETWEEN :first AND :last";
-        $numbers=rows("SELECT count(CASE WHEN $range THEN 1 END) arrival,
-            count(CASE WHEN b.departure BETWEEN :first AND :last THEN 1 END) departure,
-            count(CASE WHEN b.arrival BETWEEN :next AND :finish THEN 1 END) tomorrow,
-            count(CASE WHEN $range AND ".desk_flag_sql('missing')." THEN 1 END) missing,
-            count(CASE WHEN $range AND ".desk_flag_sql('duplicate')." THEN 1 END) duplicate
-            FROM bookings b WHERE b.hotel_id=:hotel AND b.deleted_at IS NULL AND
-            (b.arrival BETWEEN :first AND :finish OR b.departure BETWEEN :first AND :last)",
-            ['hotel'=>$id,'first'=>$today.'T00:00','last'=>$today.'T23:59','next'=>$tomorrow.'T00:00','finish'=>$tomorrow.'T23:59'])[0];
-        $numbers['ready']=$numbers['arrival']-$numbers['missing'];
-        $labels=['arrival'=>desk_text('今日到店','本日到着','Arriving today'),'departure'=>desk_text('今日退房','本日出発','Leaving today'),
-            'tomorrow'=>desk_text('明日到店','明日到着','Arriving tomorrow'),'ready'=>$flags['ready'],'missing'=>$flags['missing'],'duplicate'=>$flags['duplicate']]; ?>
-        <section class="card property"><div class="desk-title"><h2><?= e($h['name']) ?></h2><a href="?view=records&amp;hotel_id=<?= $id ?>"><?= desk_text('全部记录','全件','All records') ?> ›</a></div>
-        <?php if(!$h['active']): ?><p class="help"><?= desk_text('已暂停登记','受付停止中','Registration paused') ?></p><?php endif; ?>
-        <div class="metrics"><?php foreach($labels as $key=>$label):
-            $query=['view'=>'records','hotel_id'=>$id,'mode'=>$key==='departure'?'departure':'arrival','date'=>$key==='tomorrow'?$tomorrow:$today,'flag'=>isset($flags[$key])?$key:'']; ?>
-            <a class="metric" href="?<?= e(http_build_query($query)) ?>"><span><?= e($label) ?></span><strong data-kpi="<?= $key ?>"><?= (int)$numbers[$key] ?></strong></a>
-        <?php endforeach; ?></div>
-        <?php $summary=orders_summary($id,$today); ?>
-        <a class="desk-row" href="?view=orders&amp;hotel_id=<?= $id ?>"><span><?= desk_text('今日订单核对','本日の予約照合','Today’s bookings') ?></span><b><?php
-        if($summary===null)echo desk_text('无有效快照','有効なデータなし','No current data');
-        else echo desk_text('匹配 / 待核对 / 未登记','一致 / 要確認 / 未登録','Matched / Review / Missing').' '.(int)$summary['matched'].' / '.(int)$summary['review'].' / '.(int)$summary['missing']; ?> ›</b></a>
-        </section>
-    <?php endforeach; ?></div>
-    <p class="help"><?= desk_text('第二行按今天到店统计。齐全仅检查必填字段和附件记录，不等于证件已审核。疑似重复请人工确认。','下段は本日到着分。必須項目と添付記録のみを確認。旅券や重複は目視でご確認ください。','Second row: today’s arrivals. Field and attachment entries only. Check documents and possible duplicates manually.') ?></p>
-    <section class="card status-strip">
-      <?php $pending=(int)rows('SELECT count(*) n FROM integration_outbox WHERE delivered_at IS NULL')[0]['n']; ?>
-      <a class="desk-row" href="?view=integration#queue"><span>Webhook</span><b><?= integration_enabled('webhook')?desk_text('待投递','未配信','Pending'):desk_text('未开启 · 积压','無効 · 未配信','Off · Pending') ?> <?= $pending ?> ›</b></a>
-      <a class="desk-row" href="?view=backup"><span><?= desk_text('最近自动备份','前回の自動バックアップ','Last automatic backup') ?></span><b><?= setting('auto_backup_error')!==''?desk_text('失败','失敗','Failed'):e(setting('auto_backup_last_time')?date('Y-m-d H:i',strtotime(setting('auto_backup_last_time'))):'—') ?> ›</b></a>
-    </section></div><?php
-}
-
 function desk_trim_delivered(): void {
     $days=(int)setting('integration_retention');
     if(!in_array($days,[30,90,180,365],true))return;
