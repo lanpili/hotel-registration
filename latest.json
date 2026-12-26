@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "4.0.0",
+    "version": "4.0.1",
     "min_php": "8.1.34",
-    "size": 184195,
-    "sha256": "3cc495970afbf37d4212829dcd389cc66f059cafc4cbff7eb1a2d6abe3a6a559",
+    "size": 187021,
+    "sha256": "c4df07ae02d2ee1ea4eb72823e710c86f5f71f6882d8e7dc2807003448591c83",
     "notes": {
-        "zh": "4.0.0：新增可选 Hostex 消息中转、登记变更通知、AI 配置说明与少人确认。保留订单原人数，确认权限独立授权。改进专属链接指南、Sakura 定时任务及停用确认。升级前请验证完整站外备份；升级不自动启用消息接收或修改订阅。启用前排查重复回复。",
-        "ja": "4.0.0：任意の Hostex 通知中継、登録変更の通知、AI 連携ガイドと減員確認を追加。予約人数を変更せず、確認権限は別管理。専用リンク、さくらの CRON と停止確認を改善。更新前に外部バックアップを確認してください。更新だけで購読を変更しません。二重返信に注意。",
-        "en": "4.0.0: optional Hostex message relay, registration events, AI setup instructions and independently authorized reduced attendance confirmation. Original reservation counts are preserved. Improved dedicated links, Sakura scheduling and disable confirmation. Verify an off-site backup first. Updating does not change subscriptions or activate the relay. Avoid duplicate responders."
+        "zh": "统一机器人密钥覆盖当前和新增酒店，查询、通知分别授权。取消独立实际人数确认，以 Hostex 最新人数为准，升级后请核对旧例外并同步。新增密钥显示与隐藏，更新直连接口说明。旧授权保留，迁移后请撤销。",
+        "ja": "全施設共通のボットキーと照会・通知権限、人数は Hostex に統一、キーの再表示、API 説明の更新。移行後は旧キーを失効してください。",
+        "en": "One bot key covers existing and future hotels. Separate read and relay permissions; Hostex is authoritative for party size, protected key display and revised API instructions. Revoke legacy keys after migration."
     }
 }
