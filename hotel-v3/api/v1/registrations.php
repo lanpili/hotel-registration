@@ -30,12 +30,14 @@ function rows(string $sql,array $args=[]):array {
     return $out;
 }
 $db->exec('BEGIN IMMEDIATE');
-if($db->querySingle("SELECT value FROM settings WHERE key='integration_api'")!=='1')fail_api(403,'api_disabled');
+$legacyEnabled=$db->querySingle("SELECT value FROM settings WHERE key='integration_api'")==='1';
 $token=rows('SELECT id,hotel_ids,read_names FROM integration_tokens WHERE token_hash=:h AND revoked_at IS NULL',['h'=>hash('sha256',$match[1])])[0]??null;
+if($token && !$legacyEnabled)fail_api(403,'api_disabled');
 if(!$token && is_file($base.'/bot_key.php')){
     require_once $base.'/bot_key.php';
-    if(bot_allowed($match[1],'read'))$token=['id'=>-1,'read_names'=>1,'hotel_ids'=>json_encode(array_column(rows('SELECT id FROM hotels'),'id'))];
+    if(bot_allowed($match[1],'read',$legacyEnabled))$token=['id'=>-1,'read_names'=>1,'hotel_ids'=>json_encode(array_column(rows('SELECT id FROM hotels'),'id'))];
 }
+if(!$token && !$legacyEnabled)fail_api(403,'api_disabled');
 if(!$token)fail_api(401,'unauthorized');
 if(!$token['read_names'])fail_api(403,'scope_required');
 $ids=array_map('intval',json_decode($token['hotel_ids'],true,16,JSON_THROW_ON_ERROR));

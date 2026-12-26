@@ -1,4 +1,4 @@
-# Hotel Registration · 4.0.1
+# Hotel Registration · 4.0.2
 
 **v4：可选 AI 消息中转与统一机器人密钥。** 原有登记与 Hostex 订单同步可独立使用，不启用机器人也能正常登记。进入「系统设置 → 外部系统对接」配置。消息中转默认关闭；升级不改现有 Hostex 订阅，也不会向客人发送消息。开启前请先阅读[接入说明](hotel-v3/INTEGRATION.md)，在机器人端部署[参考客户端](tools/relay-client/)。
 

@@ -50,8 +50,8 @@ EN);
 
 function relay_wire_guide():string {
     return <<<'API'
-v4.0.1 | HTTPS only | JSON | Authorization: Bearer <BOT_KEY> for both site endpoints. NEVER send it to Hostex.
-Client: https://github.com/lanpili/hotel-registration/tree/v4.0.1/tools/relay-client (or local source tools/relay-client; verify release before use)
+v4.0.2 | HTTPS only | JSON | Authorization: Bearer <BOT_KEY> for both site endpoints. NEVER send it to Hostex.
+Client: https://github.com/lanpili/hotel-registration/tree/v4.0.2/tools/relay-client (or local source tools/relay-client; verify release before use)
 Python 3.9+ POSIX | ~/.hotel-relay/ (0700) | config.json (0600):
 {"api":"<Relay HTTPS URL>","marker":"<Marker filename only>","relay_token":"<BOT_KEY>"}
 python3 relay_client.py run    # supervisor
@@ -118,7 +118,6 @@ function relay_panel():void {
     <details><summary><?= $tr('接入步骤与接口地址','設定手順と接続先','Setup and endpoints') ?></summary>
     <p class="help"><?= $tr('先启用中转并为机器人密钥开启通知权限，再复制说明。每 15 秒检查标记；静态标记须允许匿名读取且不能长时间缓存。通知权限不包含住客资料或订单写入。','中継とボットキーの通知権限を有効化した後に手順をコピー。マーカーは15秒ごとに確認し、匿名取得を許可して長期キャッシュを避けます。照会は別権限です。','Enable relay and grant notification access to the bot key before copying. Check the public marker every 15 seconds without stale caching. Guest reads require separate permission.') ?></p>
     <textarea readonly id="ai-brief" aria-label="AI setup" dir="auto"><?= e(relay_brief($base,$marker)) ?></textarea></details>
-    <div class="ai-tools"><button type="button" id="ai-copy" <?= !$secure?'disabled':'' ?>><?= $tr('复制 AI 配置说明','AI 設定手順をコピー','Copy AI setup instructions') ?></button><span role="status" id="ai-copied" data-ok="<?= $tr('已复制','コピーしました','Copied') ?>" data-manual="<?= $tr('请手动复制','手動でコピーしてください','Copy manually') ?>"></span></div>
     <script>document.getElementById('ai-copy').addEventListener('click',async()=>{
       const t=document.getElementById('ai-brief'),s=document.getElementById('ai-copied');
       try{await navigator.clipboard.writeText(t.value);s.textContent=s.dataset.ok}

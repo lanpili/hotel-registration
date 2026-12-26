@@ -11,10 +11,16 @@ class BotKey(unittest.TestCase):
             keys=Path(tmp)/'keys';keys.mkdir(mode=0o700)
             def php(body):return subprocess.check_output(['php','-d','session.save_path='+tmp,'-r',"$_SERVER['HTTPS']='on';"+body],env=dict(os.environ,ARASHI_SECRET_DIR=str(keys)),cwd=site,text=True)
             begin="require 'app.php';require_once 'integration.php';require_once 'bot_key.php';"
-            token=php(begin+"""$db->exec("INSERT INTO hotels(name,slug,folder_key,created_at) VALUES('Demo','one','one','');INSERT OR REPLACE INTO settings(key,value) VALUES('integration_api','1')");echo bot_change('bot_issue',['read']);""")
+            token=php(begin+"""$db->exec("INSERT INTO hotels(name,slug,folder_key,created_at) VALUES('Demo','one','one','');INSERT OR REPLACE INTO settings(key,value) VALUES('integration_api','0')");echo bot_change('bot_issue',['read']);""")
             self.assertEqual(len(token),64)
             self.assertEqual(php(begin+"try{bot_change('bot_issue',['read']);}catch(Throwable){echo 'blocked';}"),'blocked')
             def get(h):return json.loads(php("$_SERVER['REQUEST_METHOD']='GET';$_SERVER['HTTP_AUTHORIZATION']='Bearer "+token+"';$_GET=['check_in'=>'2027-01-01','hotel_id'=>'"+str(h)+"'];require 'api/v1/registrations.php';"))
+            self.assertTrue(get(1)['success'])
+            state=keys/'bot-v1.json'
+            previous=json.loads(state.read_text());previous.pop('direct_scope',None)
+            state.write_text(json.dumps(previous))
+            self.assertFalse(get(1)['success']) # upgrades must not enable a disabled API
+            php(begin+"bot_change('bot_save',['read']);")
             self.assertTrue(get(1)['success'])
             php(begin+"""$db->exec("INSERT INTO hotels(name,slug,folder_key,created_at) VALUES('New','two','two','')");""")
             self.assertTrue(get(2)['success'])

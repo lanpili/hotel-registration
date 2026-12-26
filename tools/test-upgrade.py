@@ -18,7 +18,8 @@ BASES = [('3.1.8','5182f29560678fa745de84c8f046f90f933d8a80','2'),
          ('3.7.2','c07f9a2c0f7b105e9646ee4321df57fd6de45b1f','4'),
          ('3.7.3','d1f1fe62bf153d7ffa929a470f9d94c03c06f1fd','4'),
          ('3.7.4','a8964bb0ef2dd3ff9afd72458f6ccdd23aedb219','5'),
-         ('4.0.0','9c69d5520fc14cb7708149f798b65e654e086c08','5')]
+         ('4.0.0','9c69d5520fc14cb7708149f798b65e654e086c08','5'),
+         ('4.0.1','1c82d74c436363e8a9f495adfe9435308ea799cd','5')]
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1]).resolve()
 feed = json.loads((OUT / 'latest.json').read_text())

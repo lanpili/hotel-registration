@@ -145,9 +145,6 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 if(!is_string($password)||!password_verify($password,$user['password_hash']))throw new RuntimeException(t('账号或密码不正确。'));
                 $installed=install_pending_update();$_SESSION['update_success']=$installed;
                 desk_log('install_update');header('Location: admin.php?view=update');exit;
-            }elseif($action==='integration_settings'){
-    put_setting('integration_api',isset($_POST['api_enabled'])?'1':'0');
-                $view='integration';$message=t('设置已保存。');
             }elseif($action==='integration_token'){
                 $view='integration';
                 $ids=array_values(array_unique(array_map('intval',$_POST['hotel_ids']??[])));
@@ -398,7 +395,7 @@ if(!$authorized): ?>
     'v4：一个全局机器人密钥覆盖现有和未来的所有酒店。旧只读密钥仅限原授权酒店。通过 HTTPS 直查登记和全部入住人姓名，不返回护照、地址或联系方式。中转传递通知和进度；人数以 Hostex 最新订单为准，直查接口不能写入。',
     'v4：共通のボットキー一つで今後追加する施設を含む全施設が対象になります。従来の読み取りキーは指定施設のみです。HTTPS で登録と全宿泊者の氏名を照会できますが、旅券・住所・連絡先は含みません。中継は通知と進捗用です。人数は最新の Hostex 予約に従います。',
     'In v4, one global bot key covers all current and future hotels. Legacy read keys remain limited to their assigned hotels. Direct HTTPS queries return registrations and all guest names, not passports, addresses or contact details. Relay delivers notifications and progress. Hostex supplies the latest guest count; direct queries cannot write records.')) ?></p>
-<p class="help"><?= e(desk_text('启用并保存下方的只读 API，并为机器人密钥勾选登记查询权限。中转权限需单独勾选。','下の読み取り専用 API を有効にして保存し、ボットキーに登録照会を許可してください。中継は別の権限です。','Enable and save the read-only API below and grant the bot key read access. Relay access is a separate permission.')) ?></p>
+<p class="help"><a href="#module-bot"><?= e(desk_text('在机器人密钥中勾选「登记直查」并保存即可，无需另建密钥。取消勾选即停止该密钥的查询权限。','ボットキーで「登録の直接照会」を選択して保存します。別のキーは不要です。解除すると照会は停止します。','Enable Direct lookup on the bot key and save. No separate key is needed. Uncheck it to stop read access for this key.')) ?></a></p>
 <details><summary><?= e(desk_text('查询登记记录','登録情報の照会','Query registrations')) ?></summary>
 <p><?= e(desk_text('替换路径和示例值。按登记编号或酒店和日期查询。密钥仅放在请求头中。','パスと例の値を置き換え、登録番号または施設と日付で検索します。キーはヘッダーにのみ指定します。','Replace the path and example values. Query by registration ID or hotel and date. Send the key only in the request header.')) ?></p>
 <pre><code>GET /arashi/api/v1/registrations.php?registration_id=demo-001
@@ -412,10 +409,10 @@ Authorization: Bearer &lt;API_TOKEN&gt;</code></pre></details>
  "guest_names":["Example Mei"],"guest_count":1,"declared_guest_count":1,
  "invitation":{"source":"hostex","order_id":"STAY-001"}}],"has_more":false}</code></pre>
 <?php if(isset($newToken)): ?><div class="notice">API Token: <?php key_once($newToken); ?></div><?php unset($newToken);endif; ?>
-<form class="integration-stack" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_settings"><label class="integration-option"><input type="checkbox" name="api_enabled" <?= integration_enabled('api')?'checked':'' ?>> <?= e(t('启用只读 API')) ?></label><button><?= e(t('保存')) ?></button></form>
 </section>
-<section class="card integration"><h3><?= e(desk_text('旧版只读密钥','従来の読み取り専用キー','Legacy read-only keys')) ?></h3>
-<?php foreach(rows('SELECT id,hotel_ids,revoked_at FROM integration_tokens ORDER BY id DESC') as $token):
+<?php $legacyKeys=rows('SELECT id,hotel_ids,revoked_at FROM integration_tokens ORDER BY id DESC');if($legacyKeys): ?>
+<section id="legacy-read-keys" class="card integration"><h3><?= e(desk_text('旧版只读密钥','従来の読み取り専用キー','Legacy read-only keys')) ?></h3>
+<?php foreach($legacyKeys as $token):
     $revoked=$token['revoked_at']!==null;
     $confirm=desk_text('确定永久删除这条已撤销的 Token 记录吗？','この取り消し済みの Token を完全に削除しますか？','Permanently delete this revoked token record?');
 ?>
@@ -431,6 +428,7 @@ Authorization: Bearer &lt;API_TOKEN&gt;</code></pre></details>
 </div>
 <?php endforeach; ?>
 </section>
+<?php endif; ?>
 <?php elseif($view==='update'): ?>
 <section class="card"><h2><?= e(t('系统更新')) ?></h2><p class="help"><?= e(t('当前版本')) ?>：v<?= e(APP_VERSION) ?></p><p class="muted"><?= e(t('只上传可信来源提供的专用更新ZIP。安装前下载完整备份；程序更新不会修改登记数据、照片和酒店设置。')) ?></p>
 <p class="help">PHP <?= e(PHP_VERSION) ?> · <?= $lang==='ja'?'更新元':'更新源' ?> <a href="<?= e(UPDATE_FEED_URL) ?>latest.json" target="_blank" rel="noreferrer">GitHub · lanpili/hotel-registration · updates</a></p>
