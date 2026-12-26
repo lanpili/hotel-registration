@@ -1,4 +1,4 @@
-# 登记对接 v3.7.3
+# 登记对接 v3.7.4
 
 ## 登记进度回传（可选）
 
@@ -13,7 +13,7 @@
 
 ## Hostex 随机码专属链接
 
-3.7.3 停用订单号直连。旧 `?o=` 不再接受登记；如已分发，请提前准备替代入口。原直连配置不会自动开启同步。核对权限、公开网址和映射后再启用随机码同步。旧 `?r=` 和线下固定链接保留。
+3.7.4 停用订单号直连。旧 `?o=` 不再接受登记；如已分发，请提前准备替代入口。原直连配置不会自动开启同步。核对权限、公开网址和映射后再启用随机码同步。旧 `?r=` 和线下固定链接保留。
 
 Webhooks 入队优先于普通补漏任务，长批次每第四次按到期先后处理。服务器计划任务建议每分钟运行一次 `php /实际安装目录/hostex_worker.php`，使用与网站相同的 PHP 配置、权限和密钥目录。完整分段扫描结束后约 30 分钟再启动下一轮。后台显示的是 CLI 最近启动时间，不等于写回成功；升级不自动创建计划任务。启用后先核对字段回读与订单匹配，再测试消息模板 `{{cf.registration_link}}`；仅填写变量本身，不要重复拼接网址。
 
@@ -128,6 +128,6 @@ PHP CLI 在 PATH，Python 3.11+ 安装 cryptography 和 requests 后从仓库根
     php hotel-v3/tests/targets.php
     python hotel-v3/tests/run.py
     php tools/build-release-v3.php
-    python tools/test-upgrade.py release/v3/online-v3-3.7.3
+    python tools/test-upgrade.py release/v3/online-v3-3.7.4
 
 run.py 使用临时 SQLite 和 PHP CLI 模拟请求，临时副本替换 DNS 固定地址连接本地 TLS 接收器，提前到期模拟补发。正式服务器路由、实际 CRON 和 Hermes 需另验。后续版本构建后只将 online-v3-X.Y.Z 下的 ZIP 和 latest.json 一次提交到 GitHub updates 分支。main 保存源代码。发布不会自动安装。

@@ -340,7 +340,8 @@ $authorized=admin();
 if($authorized && !empty($_SESSION['update_success'])){$message=t('更新完成。').' v'.$_SESSION['update_success'];unset($_SESSION['update_success']);}
 if($authorized){
     run_auto_backup();
-    if($_SERVER['REQUEST_METHOD']==='GET' && in_array($view,['records','integration'],true) && in_array($_SERVER['HTTPS']??'',['on','1'],true)){
+    // Settings redirects must not start a competing worker before Sync now.
+    if($_SERVER['REQUEST_METHOD']==='GET' && $view==='records' && in_array($_SERVER['HTTPS']??'',['on','1'],true)){
         try{
             require_once __DIR__.'/hostex.php';
             require_once __DIR__.'/hostex_sync.php';

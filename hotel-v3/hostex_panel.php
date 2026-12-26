@@ -18,8 +18,11 @@ function hx_validate_mapping(array $input,array $properties): array {
 
 // Admin authentication and CSRF are enforced by admin.php before dispatch.
 function hostex_admin(string $action): void {
-    unset($_SESSION['hx_error']);
-    try { hx_admin_action($action); }
+    unset($_SESSION['hx_error'],$_SESSION['hx_result']);
+    try {
+        hx_admin_action($action);
+        if (in_array($action,['hostex_progress','hostex_sync_now'],true)) $_SESSION['hx_result']=$action;
+    }
     catch (Throwable $e) {
         // Retain only fixed local messages, never the remote response or exception text.
         $_SESSION['hx_error']=hx_failure($e->getMessage());
@@ -155,6 +158,11 @@ function hostex_panel(): void {
     $locked=$c['direct'] || $c['enabled'] || $c['webhook_id'];
     ?>
     <section class="card"><h3>Hostex · <?= $c['enabled']?$tr('随机链接同步已启用','ランダムリンク同期が有効','Random link sync enabled'):$tr('已停用','無効','Disabled') ?></h3>
+    <?php if(isset($_SESSION['hx_result'])): ?>
+    <p role="status" data-hx-result="<?= e($_SESSION['hx_result']) ?>"><?= $_SESSION['hx_result']==='hostex_progress'
+        ?$tr('进度设置已保存。','進捗設定を保存しました。','Progress settings saved.')
+        :$tr('已执行本轮同步，请查看下方待处理和失败数量。','今回の同期を実行しました。保留と失敗の件数をご確認ください。','Sync cycle ran. Check pending and failed counts below.') ?></p>
+    <?php unset($_SESSION['hx_result']); endif; ?>
     <?php if (isset($_SESSION['hx_error'])): ?>
     <p role="alert"><?= $tr(...$_SESSION['hx_error']) ?></p>
     <?php unset($_SESSION['hx_error']); endif; ?>
@@ -174,12 +182,14 @@ function hostex_panel(): void {
     <?php if ($c['enabled']): ?>
     <?= $form ?>
     <h4><?= $tr('登记进度（可选）','登録状況（任意）','Registration progress (optional)') ?></h4>
-    <label><input type="checkbox" name="progress" value="1" <?= $c['progress']?'checked':'' ?>> <?= $tr('回写进度到 Hostex 自定义字段','進捗を Hostex のカスタム項目に書き戻す','Write progress to Hostex custom fields') ?></label>
-    <label><input type="checkbox" name="tags" value="1" <?= $c['tags']?'checked':'' ?>> <?= $tr('同步订单标签（需启用进度回写）','予約タグも同期する（進捗の書き戻しが必要）','Sync reservation tags (requires progress writeback)') ?></label>
+    <label class="hx-option"><input type="checkbox" name="progress" value="1" <?= $c['progress']?'checked':'' ?>> <?= $tr('回写进度到 Hostex 自定义字段','進捗を Hostex のカスタム項目に書き戻す','Write progress to Hostex custom fields') ?></label>
+    <label class="hx-option"><input type="checkbox" name="tags" value="1" <?= $c['tags']?'checked':'' ?>> <?= $tr('同步订单标签（需启用进度回写）','予約タグも同期する（進捗の書き戻しが必要）','Sync reservation tags (requires progress writeback)') ?></label>
     <p class="help"><?= $tr('标签同步需添加和删除权限。以下名称仅供系统使用：','タグ同期には追加・削除権限が必要です。次の名前はシステム専用です：','Tag sync requires permission to add and remove tags. Reserve these names for this system:') ?> 未登记 · 部分登记 · 登记完成<br>
     <?= $tr('关闭后不会清除 Hostex 中已有的进度字段值或标签。','無効にしても Hostex の既存の進捗値やタグは削除されません。','Turning these options off leaves existing progress values and tags in Hostex.') ?></p>
     <button name="action" value="hostex_progress"><?= $tr('保存进度设置','進捗設定を保存','Save progress settings') ?></button></form>
-    <?= $form ?><button name="action" value="hostex_sync_now"><?= $tr('立即同步','今すぐ同期','Sync now') ?></button></form>
+    <div class="hx-sync">
+    <h4><?= $tr('订单同步','予約の同期','Reservation sync') ?></h4>
+    <?= $form ?><button name="action" value="hostex_sync_now"><?= $tr('立即同步','今すぐ同期','Sync now') ?></button></form></div>
     <?php try {
         $health=hx_health();
         $worker=(int)($health['last_worker']??0);

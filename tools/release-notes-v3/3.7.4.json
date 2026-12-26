@@ -1,0 +1,1 @@
+{"zh":"修复保存 Hostex 设置后立即同步可能提示任务忙的问题。设置页不再触发后台核对，保留登记记录页补漏、Webhook 和定时任务。优化手机与电脑布局，区分保存和同步反馈。升级前请备份。","ja":"Hostex 設定の保存直後に手動同期が競合する問題を修正。設定画面の自動同期を停止し、表示と操作結果を改善しました。更新前にバックアップしてください。","en":"Avoid a sync conflict after saving Hostex settings. Settings views no longer launch a worker. Improved checkboxes, spacing and feedback. Back up before upgrading."}
