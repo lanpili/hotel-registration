@@ -31,12 +31,15 @@ if ($event['event']==='message_created') {
 }
 if (!in_array($event['event'],['reservation_created','reservation_updated','reservation_cancelled'],true)) hx_ack(200);
 try {
-    $queued = hx_receive($event);
+    $queued = hx_receive($event,$config);
 } catch (InvalidArgumentException) {
     hx_ack(400);
 }
 if ($queued) {
     ignore_user_abort(true);
+    if ($event['event']==='reservation_updated' && isset(hx_reservation_body($event)['stay_code'])) {
+        try { relay_drain(2); } catch (Throwable) { error_log('Reservation relay unavailable.'); }
+    }
     register_shutdown_function(static function () {
         if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
         else { while (ob_get_level() && @ob_end_flush()) {} flush(); }

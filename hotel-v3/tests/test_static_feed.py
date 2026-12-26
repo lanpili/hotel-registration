@@ -101,56 +101,23 @@ class StaticFeed(unittest.TestCase):
         self.php('relay_feed_refresh();')
         self.assertEqual(self.decode(),frame)
 
-    def test_status_projection(self):
-        self.enable()
-        self.php("""
-            foreach ([0,1,2] as $n) relay_enqueue(['type'=>'registration_changed','stay_code'=>'s',
-                'reservation_code'=>'R-123','property_id'=>45,'check_in'=>'hidden',
-                'hotel_id'=>1,'invitation_id'=>2,'expected'=>2,'registered'=>$n,'confirmed'=>null,'name'=>'Private']);
-        """)
-        events=self.decode()['events']
-        self.assertEqual([e['stay_code'] for e in events],['s']*3)
-        self.assertEqual([e['status'] for e in events],['pending','partial','complete'])
-        for e in events:
-            self.assertEqual(set(e),{'id','timestamp','type','stay_code','reservation_code','property_id','status'})
-            self.assertEqual((e['reservation_code'],e['property_id']),('R-123',45))
-        self.assertNotIn(b'Private',(Path(self.env['ARASHI_SECRET_DIR'])/'hostex/relay.sqlite').read_bytes())
-
-    def test_legacy_registration_dedup(self):
+    def test_retire_registration_without_losing_messages(self):
         self.enable()
         self.php(r"""
-            $event=['type'=>'registration_changed','invitation_id'=>2,'hotel_id'=>1,'stay_code'=>'s',
-                'registered'=>1,'expected'=>2,'confirmed'=>null];
-            $body=json_encode($event);$digest=hash('sha256',$body);
-            relay_db()->exec("INSERT INTO events(digest,registration,payload,received) VALUES('$digest',2,'$body',strftime('%s','now'))");
-            relay_feed_refresh();relay_enqueue($event);
+            foreach (['m1',null,'m2',null] as $id) {
+                $event=$id ? ['type'=>'message_created','conversation_id'=>'c','message_id'=>$id]
+                    : ['type'=>'registration_changed','stay_code'=>'s','status'=>'pending'];
+                $body=json_encode($event);
+                relay_db()->exec("INSERT INTO events(payload,received) VALUES('$body',".time().")");
+            }
+            relay_feed_refresh();
         """)
-        events=self.decode()['events']
-        self.assertEqual(len(events),1)
-        self.assertEqual(events[0]['stay_code'],'s')
-        self.assertEqual(set(events[0]),{'id','timestamp','type','stay_code'})
-
-    def test_registration_lookup_and_missing_mapping(self):
-        self.enable()
-        (self.site/'relay_identity.php').write_text('''<?php
-            function relay_stay_identity(string $stay): ?array {
-                return $stay==='mapped' ? ['reservation_code'=>'A567','property_id'=>932] : null;
-            }''')
-        self.php("""
-            require 'invitations.php';
-            $db=new SQLite3(':memory:');
-            $db->exec("CREATE TABLE invitations(id,hotel_id,order_id,guest_count,source);
-                INSERT INTO invitations VALUES(1,2,'mapped',3,'hostex'),(2,2,'missing',1,'hostex');
-                CREATE TABLE bookings(invitation_id,guest_count,deleted_at);INSERT INTO bookings VALUES(1,2,NULL)");
-            relay_registration(1);relay_registration(2);
-            relay_enqueue(['type'=>'registration_changed','invitation_id'=>3,'stay_code'=>'bad','hotel_id'=>1,
-                'registered'=>0,'expected'=>1,'property_id'=>'932','reservation_code'=>'A567']);
-        """)
-        first,second,third=self.decode()['events']
-        self.assertEqual(first,dict(id=1,timestamp=first['timestamp'],type='registration_changed',
-            stay_code='mapped',reservation_code='A567',property_id=932,status='partial'))
-        for event in [second,third]:
-            self.assertEqual(set(event),{'id','timestamp','type','stay_code'})
+        frame=self.decode()
+        self.assertEqual((frame['floor'],frame['high']),(4,4))
+        self.assertEqual([(e['id'],e['message_id']) for e in frame['events']],[(1,'m1'),(3,'m2')])
+        self.assertEqual(self.php("echo relay_db()->querySingle('SELECT count(*) FROM events');"),'2')
+        self.php("relay_message(['conversation_id'=>'c','message_id'=>'m3']);")
+        self.assertEqual([e['id'] for e in self.decode()['events']],[1,3,5])
 
     def test_malformed_private_ids_fail_closed(self):
         self.enable()

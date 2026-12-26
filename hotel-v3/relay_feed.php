@@ -94,7 +94,9 @@ function relay_feed_update(SQLite3 $q,string $action): void {
         $name=(string)$q->querySingle('SELECT marker FROM state');
         if ($action==='disable') {
             if ($name!=='') relay_feed_remove($name);
-            $q->exec('DELETE FROM events; UPDATE feed_window SET floor=0; UPDATE state SET marker=NULL,last_received=NULL; COMMIT');
+            $q->exec('DELETE FROM events; UPDATE feed_window SET floor=0;
+                UPDATE relay_cursor SET epoch=hex(randomblob(16)),delivered=0;
+                UPDATE state SET marker=NULL,last_received=NULL; COMMIT');
             relay_retire_grant();
             return;
         }
@@ -113,13 +115,10 @@ function relay_feed_update(SQLite3 $q,string $action): void {
         $events=[];
         while ($row=$rows->fetchArray(SQLITE3_ASSOC)) {
             $event=relay_event(json_decode($row['payload'],true,8,JSON_THROW_ON_ERROR));
-            $ids=$event['type']==='message_created'
-                ? ['conversation_id'=>$event['conversation_id'],'message_id'=>$event['message_id']]
-                : array_intersect_key($event,array_flip(['stay_code','reservation_code','property_id','status']));
-            $events[]=['id'=>$row['id'],'type'=>$event['type']]+$ids+['timestamp'=>$row['received']];
+            $events[]=['id'=>$row['id'],'type'=>$event['type'],'timestamp'=>$row['received']]+$event;
         }
         $rows->finalize();
-        $high=$events[0]['id']??$floor;
+        $high=max($floor,$events[0]['id']??0);
         $frame=['v'=>1,'floor'=>$floor,'high'=>$high,'events'=>array_reverse($events)];
         relay_feed_publish($name,json_encode($frame,JSON_THROW_ON_ERROR));
         $published=true;

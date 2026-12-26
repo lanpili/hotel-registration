@@ -11,6 +11,7 @@ class Progress(test_guest.Site):
     def setUp(self):
         super().setUp()
         (self.root / 'hostex.php').write_text(r"""<?php
+        function hx_dir(bool $create):string { return PRIVATE_DIR; }
         function hx_config():array {
             return json_decode(file_get_contents('flags'),true)+['enabled'=>true,
                 'mapping'=>[42=>2], 'base_url'=>'https://site.invalid/'];
@@ -106,6 +107,7 @@ class Progress(test_guest.Site):
 
     def test_registration_shutdown(self):
         from urllib.request import Request, urlopen
+        feed = test_hostex_sync.Sync.enable_feed(self)
         self.worker()
         q = self.queue()
         q.executescript("INSERT INTO jobs(stay,reservation,due) VALUES('X','X',0),('Y','Y',0);")
@@ -122,6 +124,7 @@ class Progress(test_guest.Site):
             with urlopen(self.page_url,timeout=3): pass
             if data.startswith(b'rollback'): self.assertFalse(self.log.exists())
         self.assertEqual(self.order()['custom_fields']['registration_progress'], '2/3')
+        self.assertEqual(json.loads(feed.read_text())['events'],[])
         self.assertEqual(q.execute('SELECT sum(attempts) FROM jobs').fetchone(),(0,))
         self.assertEqual(self.db.execute('SELECT * FROM hostex_dirty').fetchall(),[])
 

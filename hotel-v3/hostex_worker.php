@@ -16,6 +16,7 @@ $enabled = !empty(hx_config()['enabled']);
 if ($enabled) {
     hx_exec('UPDATE worker_health SET last_worker=:now WHERE id=1',['now'=>time()]);
     hx_run(20,true);
+    try { relay_drain(20); } catch (Throwable) { error_log('Reservation relay unavailable.'); }
 }
 try { relay_feed_refresh(true); } catch (Throwable) { error_log('Relay feed refresh unavailable.'); }
 $status = ['enabled'=>$enabled]+hx_health();

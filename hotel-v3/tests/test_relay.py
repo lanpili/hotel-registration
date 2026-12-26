@@ -60,20 +60,12 @@ def test_relay():
         relay_message($msg);relay_message($msg);
         ok($old!==file_get_contents($feed));
         ok(!str_contains(file_get_contents(hx_dir(false).'/relay.sqlite'),'NEVER_STORE'));
-        require 'invitations.php';
-        $db=new SQLite3(':memory:');
-        $db->exec("CREATE TABLE invitations(id,hotel_id,order_id,guest_count,source);INSERT INTO invitations VALUES(1,2,'stay',3,'hostex');
-            CREATE TABLE bookings(invitation_id,guest_count,deleted_at);INSERT INTO bookings VALUES(1,2,NULL)");
-        relay_registration(1);relay_registration(1);
-        ok(relay_db()->querySingle('SELECT count(*) FROM events')===2);
-        $db->exec('UPDATE bookings SET guest_count=1');relay_registration(1);
-        $db->exec('UPDATE bookings SET guest_count=2');relay_registration(1);
-        ok(relay_db()->querySingle('SELECT count(*) FROM events')===4);
+        ok(relay_db()->querySingle('SELECT count(*) FROM events')===1);
         """
         after=common+r"""
         $hook['events'][]='message_created';$h=relay_health();
         ok($h['last_received'] && !isset($h['pending']));
-        ok(relay_db()->querySingle('SELECT count(*) FROM events')===5);
+        ok(relay_db()->querySingle('SELECT count(*) FROM events')===2);
         relay_set_enabled(false);
         ok(!relay_health()['enabled'] && !file_exists($h['marker']) && $hook===$original);
         """

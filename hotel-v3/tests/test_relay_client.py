@@ -14,7 +14,7 @@ if SCRIPT.exists():
     spec.loader.exec_module(r)
 
 MSG = dict(id=1, type='message_created', message_id='m1', conversation_id='c1', timestamp=123)
-REG = dict(id=2, type='registration_changed', stay_code='ABC', timestamp=123)
+REG = dict(id=2, type='reservation_updated', reservation_code='R-2', stay_code='ABC', timestamp=123)
 
 
 class RelayTest(unittest.TestCase):
@@ -150,6 +150,15 @@ class RelayTest(unittest.TestCase):
         r.Poller(r.Queue(self.home), api).tick(0)
         self.assertEqual(poll.queue.pending(), [])
 
+    def test_migration_retains_messages_below_recovery_floor(self):
+        api = self.relay()
+        api.request = Mock(return_value=self.frame([MSG,dict(MSG,id=3,message_id='m3')],floor=4,high=4))
+        for _ in range(2):
+            r.Poller(r.Queue(self.home),api).tick(0)
+        q = r.Queue(self.home)
+        self.assertEqual(q.cursor(),4)
+        self.assertEqual([e['id'] for e in q.pending()],['hostex:1-4',1,3])
+
     def test_gap_survives_restart_and_replay(self):
         api = self.relay()
         api.request = Mock(side_effect=[self.frame([REG], floor=1), self.frame([MSG]),
@@ -211,11 +220,82 @@ class RelayTest(unittest.TestCase):
                 r.snapshot(self.frame([event]))
 
     def test_registration_identity(self):
-        current=dict(REG,reservation_code='R-2',property_id=91,status='partial')
-        r.validate(current)
         r.validate(REG)
-        for bad in [dict(current,property_id=True),dict(current,registered=1),dict(current,status='unknown'),dict(current,reservation_code='')]:
-            with self.assertRaises(ValueError):r.validate(bad)
+        for bad in (dict(REG, property_id=91), dict(REG, reservation_code=42),
+                    dict(REG, type='registration_changed'), dict(REG, stay_code=12),
+                    dict(REG, reservation_code=''), {k:v for k,v in REG.items() if k != 'stay_code'}):
+            with self.assertRaises(ValueError):
+                r.validate(bad)
+
+    def verified(self, n, total=3, prop=91, **changes):
+        row = dict(property_id=prop, reservation_code='R-2', stay_code='ABC',
+                   registration_status='pending' if not n else 'complete' if n == total else 'partial',
+                   registration_progress=f'{n}/{total}', registration_remaining=str(total-n))
+        return {**row, **changes}
+
+    def test_progress_baseline_restart_and_dedup(self):
+        q = r.Queue(self.home)
+        q.store([MSG, REG])
+        review = Mock(return_value=True)
+        q.compare_registration(2, self.verified(1), review, now=0)
+        self.assertEqual(q.pending(), [MSG])
+        review.assert_not_called()
+        q = r.Queue(self.home)
+        q.store([dict(REG, id=3), dict(REG, id=4)])
+        q.compare_registration(3, self.verified(2), review, now=10)
+        q.compare_registration(4, self.verified(2), review, now=11)
+        q.compare_registration(4, self.verified(2), review, now=100)
+        review.assert_called_once_with(3, 91, 'ABC', '1/3', '2/3')
+        self.assertEqual(q.pending(), [MSG])
+
+    def test_sync_lag_and_ordinary_update(self):
+        q = r.Queue(self.home)
+        q.store([REG, dict(REG, id=3), dict(REG, id=4)])
+        review = Mock(return_value=True)
+        q.compare_registration(2, self.verified(0), review)
+        self.assertFalse(q.compare_registration(3, self.verified(0), review, now=10))
+        q = r.Queue(self.home)
+        self.assertFalse(q.compare_registration(3, self.verified(0), review, now=69))
+        self.assertTrue(q.compare_registration(3, self.verified(0), review, now=70))
+        review.assert_not_called()
+        self.assertFalse(q.compare_registration(4, self.verified(0), review, now=80))
+        self.assertTrue(q.compare_registration(4, self.verified(3), review, now=140))
+        review.assert_called_once_with(4, 91, 'ABC', '0/3', '3/3')
+
+    def test_unverified_or_inconsistent_stays_pending(self):
+        q = r.Queue(self.home)
+        q.store([REG])
+        review = Mock()
+        for row in (None, {}, self.verified(0, prop=True), self.verified(1, stay_code='other'),
+                    self.verified(1, reservation_code='other'), self.verified(1, registration_remaining=2),
+                    self.verified(1, registration_status='complete'), self.verified(4),
+                    self.verified(1, registration_progress=None)):
+            self.assertFalse(q.compare_registration(2, row, review))
+            self.assertEqual(q.pending(), [REG])
+        review.assert_not_called()
+
+    def test_property_isolation_and_review_retry(self):
+        q = r.Queue(self.home)
+        q.store([REG, dict(REG, id=3), dict(REG, id=4)])
+        review = Mock(side_effect=[TimeoutError, 1, True])
+        self.assertTrue(q.compare_registration(2, self.verified(1), review))
+        self.assertTrue(q.compare_registration(3, self.verified(3, prop=92), review))
+        with self.assertRaises(TimeoutError):
+            q.compare_registration(4, self.verified(2), review)
+        self.assertFalse(q.compare_registration(4, self.verified(2), review))
+        q = r.Queue(self.home)
+        self.assertEqual(q.pending(), [dict(REG, id=4)])
+        self.assertTrue(q.compare_registration(4, self.verified(2), review))
+        review.assert_called_with(4, 91, 'ABC', '1/3', '2/3')
+
+    def test_guest_total_only_and_regression_do_not_trigger_review(self):
+        q = r.Queue(self.home)
+        q.store([REG, dict(REG, id=3), dict(REG, id=4)])
+        review = Mock(return_value=True)
+        q.compare_registration(2, self.verified(2), review)
+        q.compare_registration(3, self.verified(2, total=4), review, now=0)
+        self.assertFalse(q.compare_registration(4, self.verified(1), review))
+        review.assert_not_called()
 
     def test_strict_url(self):
         for host in ('bad\\host', 'host:', 'host:0', 'host:65536', '..', '%61', 'bad\x00host'):

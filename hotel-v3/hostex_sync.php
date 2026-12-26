@@ -10,14 +10,14 @@ function hx_queue(): SQLite3 {
     $store->busyTimeout(1000);
     $store->exec("CREATE TABLE IF NOT EXISTS seen (digest TEXT PRIMARY KEY, received INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS seen_time ON seen(received);
+        CREATE TABLE IF NOT EXISTS reservation_outbox(id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scope TEXT NOT NULL, reservation TEXT NOT NULL, stay TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS jobs (stay TEXT PRIMARY KEY, reservation TEXT NOT NULL,
             generation INTEGER NOT NULL DEFAULT 1, due INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
             state TEXT NOT NULL DEFAULT 'pending');
         CREATE INDEX IF NOT EXISTS jobs_due ON jobs(state,due);
         CREATE TABLE IF NOT EXISTS managed (stay TEXT PRIMARY KEY, reservation TEXT NOT NULL,
             hotel INTEGER NOT NULL, expires INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS relay_properties(stay TEXT PRIMARY KEY,reservation TEXT NOT NULL,property INTEGER NOT NULL);
-        CREATE TRIGGER IF NOT EXISTS relay_property_cleanup AFTER DELETE ON managed BEGIN DELETE FROM relay_properties WHERE stay=OLD.stay; END;
         CREATE TABLE IF NOT EXISTS scan (id INTEGER PRIMARY KEY, offset INTEGER DEFAULT 0,
             due INTEGER DEFAULT 0, failures INTEGER DEFAULT 0, last_scan INTEGER DEFAULT 0,
             last_success INTEGER DEFAULT 0);
@@ -52,13 +52,23 @@ function hx_code(mixed $s): bool {
     return is_string($s) && preg_match('/^[A-Za-z0-9_:-][A-Za-z0-9_.:-]{0,127}$/D', $s) === 1;
 }
 
-function hx_receive(array $event): bool {
-    $body=isset($event['reservation_code'])?$event:($event['data']??[]);
+function hx_reservation_body(array $event): array {
+    if (isset($event['reservation_code'])) return $event;
+    return is_array($event['data']??null) ? $event['data'] : [];
+}
+
+function hx_receive(array $event, ?array $authenticated=null): bool {
+    $body=hx_reservation_body($event);
     $reservation = $body['reservation_code'] ?? null;
     $stay = $body['stay_code'] ?? null;
     $id = $event['event_id'] ?? null;
     if (!hx_code($reservation) || ($stay!==null && !hx_code($stay)) || ($id !== null && !hx_code($id))) {
         throw new InvalidArgumentException();
+    }
+    $scope=null;
+    if ($authenticated && ($event['event']??null)==='reservation_updated' && $stay!==null) {
+        require_once __DIR__.'/relay.php';
+        $scope=relay_scope($authenticated);
     }
     $stay ??= '@'.$reservation;
     $q = hx_queue();
@@ -77,6 +87,10 @@ function hx_receive(array $event): bool {
             ON CONFLICT(stay) DO UPDATE SET reservation=excluded.reservation, generation=generation+1,
             due=excluded.due, attempts=0, state='pending'", compact('stay','reservation')+['now'=>time()]);
         hx_exec('INSERT OR IGNORE INTO webhook_priority(stay) VALUES(:stay)',compact('stay'));
+        if ($scope!==null) {
+            hx_exec('INSERT INTO reservation_outbox(scope,reservation,stay) VALUES(:scope,:reservation,:stay)',
+                compact('scope','reservation','stay'));
+        }
         $q->exec('COMMIT');
         return true;
     } catch (Throwable $e) {
@@ -238,8 +252,6 @@ function hx_sync_job(array $job, array $config): void {
         $expires = invitation_checkout($order['check_out_date']);
         hx_exec('INSERT OR REPLACE INTO managed VALUES(:stay,:reservation,:hotel,:expires)',
             compact('stay','reservation','hotel','expires'));
-        hx_exec('INSERT OR REPLACE INTO relay_properties VALUES(:stay,:reservation,:property)',
-            compact('stay','reservation','property'));
     }
     $path = 'reservations/'.rawurlencode($stay).'/custom_fields';
     $link = $config['base_url'].'?r='.$token;

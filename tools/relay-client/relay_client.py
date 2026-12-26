@@ -33,20 +33,28 @@ def validate(e):
         raise ValueError()
     if e.get('type') == 'message_created':
         fields = {'message_id', 'conversation_id'}
-    elif e.get('type') == 'registration_changed':
-        fields = {'stay_code'}
-        if 'property_id' in e:
-            if (type(e['property_id']) is not int or not 0 < e['property_id'] < 2**63
-                    or e.get('status') not in ('pending','partial','complete')):
-                raise ValueError()
-            fields.add('reservation_code')
-            e = {k:v for k,v in e.items() if k not in ('property_id','status')}
+    elif e.get('type') == 'reservation_updated':
+        fields = {'reservation_code', 'stay_code'}
     else:
         raise ValueError()
     if (set(e) != fields | {'id', 'timestamp', 'type'}
             or not all(isinstance(e[k], str) and 0 < len(e[k]) <= 512
                        and e[k].isprintable() and e[k] == e[k].strip() for k in fields)):
         raise ValueError()
+
+
+def consistent(event, row):
+    if (not isinstance(row, dict) or type(row.get('property_id')) is not int
+            or not 0 < row['property_id'] < 2**63
+            or any(row.get(k) != event[k] for k in ('reservation_code', 'stay_code'))):
+        return False
+    counts = row.get('registration_progress')
+    if not isinstance(counts, str) or not re.fullmatch(r'(0|[1-9][0-9]{0,17})/[1-9][0-9]{0,17}', counts):
+        return False
+    n, total = map(int, counts.split('/'))
+    status = 'pending' if not n else 'complete' if n == total else 'partial'
+    return (n <= total and row.get('registration_status') == status
+            and row.get('registration_remaining') == str(total - n))
 
 
 class Queue:
@@ -59,6 +67,9 @@ class Queue:
         db.execute('CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY, payload TEXT)')
 
         db.execute('CREATE TABLE IF NOT EXISTS progress(singleton INTEGER PRIMARY KEY, high INTEGER)')
+        db.execute('CREATE TABLE IF NOT EXISTS registration('
+                   'property_id INTEGER, stay TEXT, counts TEXT, PRIMARY KEY(property_id, stay))')
+        db.execute('CREATE TABLE IF NOT EXISTS recheck(id INTEGER PRIMARY KEY, due REAL)')
         return db
 
     def cursor(self):
@@ -92,6 +103,38 @@ class Queue:
             return [json.loads(row[0]) for row in db.execute(
                 'SELECT payload FROM queue WHERE payload IS NOT NULL ORDER BY rowid')]
 
+    def compare_registration(self, event_id, verified, review, *, now=None):
+        """Single consumer: compare a fresh verified Hostex projection, never send."""
+        with closing(self.connect()) as db, db:
+            if type(event_id) is not int:
+                raise ValueError()
+            row = db.execute('SELECT payload FROM queue WHERE id=?', (event_id,)).fetchone()
+            if not row or not row[0]:
+                raise ValueError()
+            event = json.loads(row[0])
+            validate(event)
+            if event['type'] != 'reservation_updated' or not consistent(event, verified):
+                return False
+            key = verified['property_id'], event['stay_code']
+            counts = verified['registration_progress']
+            previous = db.execute('SELECT counts FROM registration WHERE property_id=? AND stay=?',
+                                  key).fetchone()
+            delta = int(counts.split('/')[0]) - int(previous[0].split('/')[0]) if previous else None
+            if delta is not None and delta < 0:
+                return False  # Possible stale read or correction: never lower the watermark.
+            if delta == 0:
+                now = time.time() if now is None else now
+                db.execute('INSERT OR IGNORE INTO recheck VALUES (?,?)', (event_id, now + 60))
+                if now < db.execute('SELECT due FROM recheck WHERE id=?', (event_id,)).fetchone()[0]:
+                    return False
+            elif previous:
+                if review(event_id, *key, previous[0], counts) is not True:
+                    return False
+            db.execute('INSERT OR REPLACE INTO registration VALUES (?,?,?)', (*key, counts))
+            db.execute('DELETE FROM recheck WHERE id=?', (event_id,))
+            db.execute('UPDATE queue SET payload=NULL WHERE id=?', (event_id,))
+            return True
+
     def reconcile_hostex(self, reconcile):
         """Single consumer: only verified reconciliation retires a gap."""
         for task in self.pending():
@@ -102,6 +145,7 @@ class Queue:
 
     def done(self, key):
         with closing(self.connect()) as db, db:
+            db.execute('DELETE FROM recheck WHERE id=?', (key,))
             if not db.execute('UPDATE queue SET payload=NULL WHERE id=?', (key,)).rowcount:
                 raise ValueError()
 
@@ -113,13 +157,14 @@ def snapshot(data):
             or doc['v'] != 1 or not 0 <= doc['floor'] < 2**63
             or not isinstance(doc['events'], list) or len(doc['events']) > 100):
         raise ValueError()
-    last = doc['floor']
+    # Retiring legacy registration rows can leave older messages in the window.
+    last = 0
     for event in doc['events']:
         validate(event)
         if event['id'] <= last:
             raise ValueError()
         last = event['id']
-    if last != doc['high']:
+    if max(last, doc['floor']) != doc['high']:
         raise ValueError()
     return doc
 

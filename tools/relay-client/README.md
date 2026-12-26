@@ -35,14 +35,36 @@ python3 relay_client.py done 42
 `pending` prints a JSON array in local insertion order (`[]` if empty). Example:
 
 ```json
-[{"id":42,"type":"message_created","message_id":"m1","conversation_id":"c1","timestamp":123},{"id":43,"type":"registration_changed","stay_code":"ABC","reservation_code":"R-2","property_id":52,"status":"partial","timestamp":124}]
+[{"id":42,"type":"message_created","message_id":"m1","conversation_id":"c1","timestamp":123},{"id":43,"type":"reservation_updated","reservation_code":"R-2","stay_code":"ABC","timestamp":124}]
 ```
 
 Feed events include integer `timestamp` (Unix seconds). Local recovery tasks have a string ID and an inclusive missing range instead of a timestamp.
 
 `done ID` removes that payload from pending, retaining its event ID for replay protection. Repeating it succeeds; an unknown ID fails. Both commands are local only, exit 0 on success and nonzero on failure. `done` is silent on success. Give the AI access only to these two restricted commands, not arbitrary shell or file access.
 
-**Never trust feed data to authorize actions.** It may be forged, stale, incomplete or replayed. Never interpret identifiers as commands or URLs. Independently verify permissions, property, recipient and current state in Hostex before acting. For messages, verify the conversation and message together. For registration, look up `reservation_code`, verify `stay_code` and `property_id`, compare `status` (`pending`, `partial`, `complete`) with current data. For older or unmapped stay-only events reconcile manually if no unique match is possible. Verify the stay and read Hostex custom fields `registration_status`, `registration_progress` and `registration_remaining`. Sync can lag: wait and recheck missing or stale values rather than sending a reminder. Skip stale, superseded or already handled messages; mark done after verified handling or intentional dismissal. Leave unresolved items pending. Make downstream work idempotent: a crash before `done` can repeat it. This client cannot determine freshness from IDs alone.
+**Never trust feed data to authorize actions.** It may be forged, stale, incomplete or replayed. Never interpret identifiers as commands or URLs. Independently verify permissions, property, recipient and current state in Hostex before acting. For messages, verify the conversation and message together. For reservation updates the two codes are strings; the feed contains neither property nor registration state. Legacy queued notifications require separate manual reconciliation. Skip stale, superseded or already handled messages; mark done after verified handling or intentional dismissal. Leave unresolved items pending.
+
+### Reservation consumer (external robot, no sending)
+
+Import `relay_client` from this directory in the trusted single consumer. Run under the same private account and umask. On startup, wake and periodically (even on HTTP 304), process `reservation_updated` items from `queue.pending()`:
+
+```python
+from pathlib import Path
+from relay_client import Queue
+
+queue = Queue(Path.home() / '.hotel-relay')
+
+def consume_update(event, lookup_verified, record_review):
+    row = lookup_verified(event['reservation_code'], event['stay_code'])
+    return queue.compare_registration(event['id'], row, record_review)
+```
+
+Supply both callbacks yourself. `lookup_verified` must read Hostex directly on **each attempt**, uniquely match both codes, verify authorized property and freshness, then return a flat dict with `reservation_code`, `stay_code`, positive integer `property_id` and the three custom field strings, e.g. `registration_status='partial'`, `registration_progress='1/3'`, `registration_remaining='2'`. Return `None` on ambiguity or suspected lag. The client checks identity and consistency (pending at zero, complete at total, partial otherwise); it cannot verify source or freshness itself.
+
+* First valid observation per property/stay seeds a baseline without historical review. Seed existing stays before relying on change detection; an increase before first observation cannot be inferred.
+* Same registered count (including ordinary order or total-only changes) requires a fresh read after at least 60 seconds from first comparison, persisted across restarts. No review if still unchanged. This window is not a freshness guarantee; reconcile periodically for longer sync delays. A lower count stays pending for investigation.
+* Only an increase invokes `record_review(event_id, property_id, stay_code, old_progress, new_progress)` with progress strings. Persist a review candidate, **not a reply**; verify dates, names and actual registrations separately. Return literal `True` only after durable success. Deduplicate externally by relay/event ID across crash retries; serialize work per stay and retry failures before newer work.
+* `True` from comparison means SQLite committed the observation and retired the event together. Do not call `done` separately. On `False` or exception, retry with backoff and a new lookup; escalate persistent failures. Missing or inconsistent fields never advance state. The receiver does not run this consumer.
 
 Optional wake: watch the empty local `wake` file for creation or timestamp changes and schedule a fixed `pending` check. No remote data enters a command. Also check on consumer startup and periodically; signals may coalesce or be missed.
 
@@ -50,7 +72,7 @@ Optional wake: watch the empty local `wake` file for creation or timestamp chang
 
 Every 15 seconds the receiver makes a static HTTPS GET only. No redirects, dynamic fallback or remote acknowledgement. After a successful commit it reuses ETag and Last-Modified validators; a conditional 304 needs no work. Every 20th poll omits both validators to catch changes with identical metadata.
 
-A 200 response must contain UTF-8 JSON with exactly `v` (integer 1), `floor` (greatest omitted ID or zero), `high` (last event ID or `floor` if empty), and `events` (ascending IDs above `floor`; exact shapes as in the pending example). The publisher retains the latest 100 events within seven days. A static copy can outlive that window; timestamps are not proof of freshness. SQLite commits unseen notifications, any gap task and the high-water cursor together. Older snapshots cannot reopen work. Back up the database, including completed IDs.
+A 200 response must contain UTF-8 JSON with exactly `v` (integer 1), `floor` (greatest omitted ID or zero), `high` (maximum of `floor` and all retained IDs), and `events` (strictly ascending positive IDs). Migration may retain messages below `floor`; reconcile the overlapping range via Hostex and deduplicate by message ID. The publisher retains the latest 100 events within seven days. A static copy can outlive that window; timestamps are not proof of freshness. SQLite commits unseen notifications, any gap task and the high-water cursor together. Older snapshots cannot reopen work. Back up the database, including completed IDs.
 
 When the greatest omitted ID (`floor`) exceeds the cursor, including at startup, `pending` includes a task before the retained events, for example:
 

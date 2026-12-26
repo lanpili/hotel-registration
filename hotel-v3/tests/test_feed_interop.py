@@ -19,13 +19,13 @@ class FeedInterop(unittest.TestCase):
             php("""$q=relay_db(true);$marker='events-'.bin2hex(random_bytes(24)).'.txt';
                 $q->exec("UPDATE state SET marker='$marker'");
                 relay_message(['message_id'=>'synthetic-m','conversation_id'=>'synthetic-c']);
-                relay_enqueue(['type'=>'registration_changed','stay_code'=>'synthetic-stay','hotel_id'=>1,'invitation_id'=>5,'reservation_code'=>'R-2','property_id'=>52,'expected'=>3,'registered'=>1,'status'=>'partial']);
+                relay_enqueue(['type'=>'reservation_updated','stay_code'=>'synthetic-stay','reservation_code'=>'R-2']);
                 relay_feed_refresh();""")
             f,=site.glob('events-*.txt')
             data=json.loads(f.read_bytes());m,reg=data['events']
             self.assertEqual(set(m),{'type','timestamp','id','conversation_id','message_id'})
-            self.assertEqual(set(reg),{'type','timestamp','id','stay_code','reservation_code','property_id','status'})
-            self.assertEqual((reg['stay_code'],reg['reservation_code'],reg['property_id'],reg['status']),('synthetic-stay','R-2',52,'partial'))
+            self.assertEqual(set(reg),{'type','timestamp','id','stay_code','reservation_code'})
+            self.assertEqual((reg['stay_code'],reg['reservation_code']),('synthetic-stay','R-2'))
             cfg=home/'config.json'
             cfg.write_text(json.dumps(dict(url='https://example.invalid/hotel/'+f.name)));cfg.chmod(0o600)
             api=r.Relay(cfg);queue=r.Queue(home)
@@ -41,7 +41,7 @@ class FeedInterop(unittest.TestCase):
                     self.assertEqual(call.args[:2],('GET','/hotel/'+f.name))
                     self.assertNotIn('Authorization',call.kwargs.get('headers',{}))
                     self.assertNotIn("bot_key",str(call))
-            self.assertEqual([v['type'] for v in queue.pending()],['message_created','registration_changed'])
+            self.assertEqual([v['type'] for v in queue.pending()],['message_created','reservation_updated'])
             php('relay_rotate_url();')
             self.assertFalse(f.exists())
             after,=site.glob('events-*.txt')

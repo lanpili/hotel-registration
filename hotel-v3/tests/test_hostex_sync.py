@@ -94,6 +94,96 @@ class Sync(test_guest.Site):
         self.assertEqual(self.worker()['pending'],0)
         self.assertEqual(self.db.execute('select order_id from invitations').fetchall(), [('A_1',)])
 
+    def enable_feed(self):
+        name = 'events-' + 'ab'*24 + '.txt'
+        subprocess.check_call(['php','-r',f'''define('PRIVATE_DIR',getcwd().'/private');
+            require 'relay.php'; relay_db(true)->exec("UPDATE state SET marker='{name}'");
+            relay_feed_refresh();'''], cwd=self.root)
+        return self.root/name
+
+    def test_update_feed(self):
+        feed = self.enable_feed()
+        def frame():
+            return json.loads(feed.read_text())
+        update = 'reservation_updated'
+        self.assertEqual(self.hook(event=update,secret='wrong'),403)
+        self.assertEqual(self.hook(event=update,codes=dict(reservation_code='A',stay_code=1)),400)
+        self.assertEqual(self.hook('create'),200)
+        self.assertEqual(self.hook('cancel',event='reservation_cancelled'),200)
+        self.assertEqual(self.hook('thin',event=update,codes=dict(reservation_code='A')),200)
+        self.assertEqual(frame()['events'],[])
+        self.save(number_of_guests=4)
+        for _ in range(2):
+            self.assertEqual(self.hook(event=update),200)
+        self.assertEqual(self.db.execute('SELECT guest_count FROM invitations').fetchone(),(4,))
+        self.assertEqual(self.hook('next',event=update,codes=dict(data=self.order)),200)
+        for _ in range(2):
+            self.assertEqual(self.hook(None,event=update),200)
+        events = frame()['events']
+        self.assertEqual(len(events),4)
+        for i,e in enumerate(events,1):
+            self.assertIsInstance(e['timestamp'],int)
+            self.assertEqual(e,dict(id=i,type=update,timestamp=e['timestamp'],reservation_code='A',stay_code='A_1'))
+        self.assertEqual((self.root/'calls').read_text().count('PATCH'),1)
+        self.assertNotIn(b'PRIVATE_', (self.root/'private/relay.sqlite').read_bytes())
+
+    def test_update_insert_retry(self):
+        feed = self.enable_feed()
+        relay = sqlite3.connect(self.root/'private/relay.sqlite')
+        self.addCleanup(relay.close)
+        relay.executescript("CREATE TRIGGER fail BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'offline'); END;")
+        for _ in range(2):
+            self.assertEqual(self.hook(event='reservation_updated'),200)
+        self.assertTrue((self.root/'field').exists())
+        self.assertEqual(json.loads(feed.read_text())['events'],[])
+        q = self.queue()
+        self.assertEqual(q.execute('SELECT count(*) FROM reservation_outbox').fetchone(),(1,))
+        relay.executescript('DROP TRIGGER fail;')
+        # Simulate a crash after relay commit but before outbox acknowledgement.
+        q.executescript("CREATE TRIGGER crash BEFORE DELETE ON reservation_outbox BEGIN SELECT RAISE(ABORT,'crash'); END;")
+        self.worker()
+        self.assertEqual(relay.execute('SELECT count(*) FROM events').fetchone(),(1,))
+        self.assertEqual(q.execute('SELECT count(*) FROM reservation_outbox').fetchone(),(1,))
+        q.executescript('DROP TRIGGER crash;')
+        self.worker()
+        self.assertEqual(q.execute('SELECT count(*) FROM reservation_outbox').fetchone(),(0,))
+        self.assertEqual([e['type'] for e in json.loads(feed.read_text())['events']],['reservation_updated'])
+
+    def test_update_revoked_outbox(self):
+        feed = self.enable_feed()
+        relay = sqlite3.connect(self.root/'private/relay.sqlite')
+        self.addCleanup(relay.close)
+        relay.executescript("CREATE TRIGGER fail BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'offline'); END;")
+        self.assertEqual(self.hook('old',event='reservation_updated'),200)
+        import tempfile
+        with tempfile.TemporaryDirectory() as secrets:
+            subprocess.check_call(['php','-r',"""define('PRIVATE_DIR',getcwd().'/private');
+                putenv('ARASHI_SECRET_DIR='.$argv[1]); require 'relay.php';
+                relay_feed_update(relay_db(),'disable');""",secrets],cwd=self.root)
+        self.enable_feed()
+        relay.executescript('DROP TRIGGER fail;')
+        self.worker()
+        self.assertEqual(json.loads(feed.read_text())['events'],[])
+        relay.executescript("CREATE TRIGGER fail BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'offline'); END;")
+        self.assertEqual(self.hook('another',event='reservation_updated'),200)
+        relay.executescript('DROP TRIGGER fail;')
+        config = self.root/'hostex.php'
+        config.write_text(config.read_text().replace("'token'=>'test'","'token'=>'changed'"))
+        self.worker()
+        self.assertEqual(json.loads(feed.read_text())['events'],[])
+        self.assertEqual(self.queue().execute('SELECT count(*) FROM reservation_outbox').fetchone(),(0,))
+
+    def test_update_publication_retry(self):
+        feed = self.enable_feed()
+        feed.unlink()
+        feed.mkdir()  # Atomic rename fails, but both queues must commit.
+        self.assertEqual(self.hook(event='reservation_updated'),200)
+        self.assertTrue((self.root/'field').exists())
+        feed.rmdir()
+        self.worker()
+        events = json.loads(feed.read_text())['events']
+        self.assertEqual([e['type'] for e in events],['reservation_updated'])
+
     def test_webhook(self):
         self.assertEqual(self.hook(secret='wrong'), 403)
         self.assertFalse((self.root / 'calls').exists())

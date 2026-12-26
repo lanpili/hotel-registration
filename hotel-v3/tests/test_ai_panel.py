@@ -25,9 +25,16 @@ class Panel(unittest.TestCase):
             for word in (label,warning,'2023-','id="ai-url"','id="ai-copy"'):
                 self.assertIn(word,page)
             brief=html.unescape(page.split('id="ai-brief"',1)[1].split('>',1)[1].split('</textarea>',1)[0])
-            for word in [warning,'Hostex API','100','7','{{cf.registration_link}}','message_created','registration_changed','429','503','registration_status','registration_progress','registration_remaining','15','floor','high','timestamp','304','conversation_id','message_id','stay_code','reservation_code','property_id','partial','{"url":"https://site.invalid/hotel/'+marker+'"}']:
+            for word in [warning,'Hostex API','100','7','{{cf.registration_link}}','message_created','reservation_updated','429','503','registration_status','registration_progress','registration_remaining','15','floor','high','timestamp','304','conversation_id','message_id','stay_code','reservation_code','property_id','partial','{"url":"https://site.invalid/hotel/'+marker+'"}']:
                 self.assertIn(word,brief)
-            for retired in ('api/v1','Bearer','ACK','PATCH','bot_key','HKDF','AES','data-key-kind','<a ','src='):
+            self.assertEqual(brief.split('events[]:\n')[1].splitlines(), [
+                '{"id":int,"type":"message_created","conversation_id":str,"message_id":str,"timestamp":int}',
+                '{"id":int,"type":"reservation_updated","timestamp":int,"reservation_code":str,"stay_code":str}',
+            ])
+            for word in {'zh': ('基线','回声','人工复核'), 'ja': ('基準値','再通知','手動確認'),
+                         'en': ('baseline','echo','manual review')}[lang]:
+                self.assertIn(word,brief)
+            for retired in ('registration_changed','api/v1','Bearer','ACK','PATCH','bot_key','HKDF','AES','data-key-kind','<a ','src='):
                 self.assertNotIn(retired,page)
         insecure=self.php("$_SERVER['HTTPS']='off';$_GET['view']='integration';$_SERVER['REQUEST_METHOD']='GET';require 'admin.php';")
         self.assertNotIn(marker,insecure)
@@ -50,7 +57,7 @@ class Panel(unittest.TestCase):
         self.assertRegex(new,r'^events-[0-9a-f]{48}[.]txt$')
         self.assertNotEqual(new,old)
 
-    def test_resync_signal(self):
+    def test_order_resync_does_not_generate_local_notification(self):
         result=self.php("""require 'app.php';
         $db->exec("INSERT INTO invitations(hotel_id,source,order_id,token,arrival,departure,guest_count,expires_at) VALUES(1,'hostex','A','DemoInviteToken1','2099-01-01','2099-01-02',3,4071000000);
         UPDATE invitations SET guest_count=3;");
@@ -59,7 +66,8 @@ class Panel(unittest.TestCase):
         echo $db->querySingle('SELECT count(*) FROM hx_changed');
         $db->exec('UPDATE invitations SET guest_count=2;');
         echo $db->querySingle('SELECT count(*) FROM hx_changed');""")
-        self.assertEqual(result,'001')
+        # Hostex already owns resync; only its authenticated callback notifies the bot.
+        self.assertEqual(result,'000')
 
     def test_admin_guard(self):
         self.allow_rejection=True

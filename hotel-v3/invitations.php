@@ -40,10 +40,6 @@ function invitation_watch_changes(SQLite3 $db): void {
     $db->exec('CREATE TABLE IF NOT EXISTS hostex_dirty(invitation_id INTEGER PRIMARY KEY,generation INTEGER NOT NULL)');
     // This connection-local signal rolls back alongside the durable outbox.
     $db->exec('CREATE TEMP TABLE hx_changed(id INTEGER PRIMARY KEY)');
-    // The current sync job already owns writeback. Only notify the bot after commit.
-    $db->exec("CREATE TEMP TRIGGER hx_party_changed AFTER UPDATE OF guest_count ON main.invitations
-        WHEN NEW.source='hostex' AND NEW.status='active' AND OLD.guest_count IS NOT NEW.guest_count
-        BEGIN INSERT OR IGNORE INTO hx_changed VALUES(NEW.id); END");
     register_shutdown_function(static function () use ($db) {
         try {
             if (!$db->querySingle('SELECT 1 FROM hx_changed LIMIT 1')) return;
@@ -55,13 +51,6 @@ function invitation_watch_changes(SQLite3 $db): void {
                 if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
                 if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
                 else { while (ob_get_level() && @ob_end_flush()) {} flush(); }
-            }
-            if (is_file(__DIR__.'/relay.php')) {
-                require_once __DIR__.'/relay.php';
-                $changes=$db->query('SELECT id FROM hx_changed');
-                while ($row=$changes->fetchArray(SQLITE3_NUM)) {
-                    try { relay_registration((int)$row[0]); } catch (Throwable) { /* Independent of Hostex. */ }
-                }
             }
             if (PHP_SAPI==='cli') return;
             require_once __DIR__.'/integration.php';
