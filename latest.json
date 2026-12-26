@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "4.0.1",
+    "version": "4.0.2",
     "min_php": "8.1.34",
-    "size": 187021,
-    "sha256": "c4df07ae02d2ee1ea4eb72823e710c86f5f71f6882d8e7dc2807003448591c83",
+    "size": 187493,
+    "sha256": "940818eaad0633a6b13d1f2ae5594cec210aec527cf08c50022e026f1db3fa0a",
     "notes": {
-        "zh": "统一机器人密钥覆盖当前和新增酒店，查询、通知分别授权。取消独立实际人数确认，以 Hostex 最新人数为准，升级后请核对旧例外并同步。新增密钥显示与隐藏，更新直连接口说明。旧授权保留，迁移后请撤销。",
-        "ja": "全施設共通のボットキーと照会・通知権限、人数は Hostex に統一、キーの再表示、API 説明の更新。移行後は旧キーを失効してください。",
-        "en": "One bot key covers existing and future hotels. Separate read and relay permissions; Hostex is authoritative for party size, protected key display and revised API instructions. Revoke legacy keys after migration."
+        "zh": "机器人密钥统一管理登记查询和通知，不再需要重复开启只读 API。修复缺少 Sodium 的服务器无法生成机器人密钥的问题，使用 OpenSSL AES-256-GCM 加密保存。页面标题自动显示主版本。",
+        "ja": "ボットキーで照会と通知を一括管理。Sodium 未導入環境で OpenSSL によるボットキー発行に対応。ヘッダーのバージョン表記を修正。",
+        "en": "Manage read access and notifications on the bot key without a second read switch. Support encrypted bot key storage via OpenSSL on hosts without Sodium. Show the current major version in the header."
     }
 }
