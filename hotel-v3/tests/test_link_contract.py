@@ -17,6 +17,7 @@ function invitation_resolve(string $token):?array {
     return $token==='0123456789abcdef'?['hotel_id'=>2,'id'=>42]:null;
 }
 function invitation_progress(int $id):int{return 2;}
+function invitation_watch_changes(SQLite3 $db):void{}
 """)
         self.php("""require 'app.php';
 $db->exec("INSERT INTO hotels(name,slug,folder_key,created_at) VALUES('First','one','one',''),('Second','two','two','');

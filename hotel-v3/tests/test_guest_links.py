@@ -66,6 +66,27 @@ class GuestLinks(Site):
         fields = dict(re.findall(r'name="(reference|form_issued_at|form_signature|r)" value="([a-zA-Z0-9_-]+)"', doc))
         return dict(self.data, **fields)
 
+    def test_hostex_dirty_local(self):
+        import subprocess
+        self.link()
+        self.db.executescript("UPDATE invitations SET source='hostex' WHERE id=42;")
+        first=self.payload()
+        self.assertEqual(self.post(first, PDF)[0],200)
+        def change(sql):
+            subprocess.run(['php','-r',"require 'app.php';$db->exec(\""+sql+"\");"],cwd=self.root,check=True)
+        def dirty():
+            return self.db.execute('select invitation_id,generation from hostex_dirty').fetchall()
+        self.assertTrue(self.db.execute("select 1 from sqlite_master where name='hostex_dirty'").fetchone())
+        self.assertEqual(dirty(),[(42,1)])
+        self.assertEqual(self.post(first, PDF)[0],200)
+        self.assertEqual(dirty(),[(42,1)])
+        change('UPDATE bookings SET guest_count=2')
+        change('UPDATE bookings SET deleted_at=123')
+        change('UPDATE bookings SET deleted_at=NULL')
+        self.assertEqual(dirty(),[(42,4)])
+        change('BEGIN; UPDATE bookings SET guest_count=1;ROLLBACK')
+        self.assertEqual(dirty(),[(42,4)])
+
     def test_split_and_retry(self):
         self.link()
         first, second, extra = self.payload(), self.payload(), self.payload()

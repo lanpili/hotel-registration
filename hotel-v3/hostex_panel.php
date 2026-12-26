@@ -50,7 +50,15 @@ function hx_admin_action(string $action): void {
             hx_store($c);
             return;
         }
+        if ($action==='hostex_progress') {
+            if (!$c['enabled']) throw new RuntimeException('hostex_disabled');
+            $c['progress']=($_POST['progress']??'')==='1';
+            $c['tags']=$c['progress'] && ($_POST['tags']??'')==='1';
+            hx_store($c);
+            return;
+        }
         if ($action==='hostex_disable') {
+            $c['progress']=$c['tags']=false;
             // Fail closed locally even if Hostex is unavailable. Retain ID to retry deletion.
             $c['enabled']=false;
             $c['secret']='';
@@ -150,10 +158,27 @@ function hostex_panel(): void {
     <?php if (isset($_SESSION['hx_error'])): ?>
     <p role="alert"><?= $tr(...$_SESSION['hx_error']) ?></p>
     <?php unset($_SESSION['hx_error']); endif; ?>
+    <details><summary><?= $tr('设置指南与消息模板','設定ガイドとメッセージテンプレート','Setup and message templates') ?></summary>
+    <ol>
+    <li><?= $tr('输入令牌和公开 HTTPS 根网址，测试连接后保存并获取房源。','トークンと公開 HTTPS ベース URL を入力し、接続テスト後に保存して物件を取得します。','Enter the token and public HTTPS base URL. Test the connection, then save to fetch properties.') ?></li>
+    <li><?= $tr('将房源映射到已启用的酒店，保存映射后启用同步，系统会创建 Webhook。','物件を有効なホテルに割り当てて保存し、同期を有効にすると Webhook が作成されます。','Map properties to active hotels, save mappings and enable sync to create the webhook.') ?></li>
+    <li><?= $tr('在安装目录设置 cron 每分钟运行一次：','インストール先で cron により毎分実行します：','Use cron to run this command in the installation directory every minute:') ?> <code>php hostex_worker.php</code></li>
+    <li><?= $tr('复制变量到 Hostex 消息模板。后三项需启用进度回写。发送给客人前先用测试订单验证消息。','変数を Hostex のメッセージテンプレートにコピーします。後ろの3項目は進捗の書き戻しが必要です。送信前にテスト予約で文面を確認してください。','Copy placeholders into a Hostex message template. The last three require progress writeback. Test messages on a trial reservation before sending to guests.') ?></li>
+    </ol>
+    <label><?= $tr('登记链接','登録リンク','Registration link') ?><input type="text" readonly value="{{cf.registration_link}}"></label>
+    <label><?= $tr('未登记 / 部分登记 / 登记完成','未登録 / 一部登録 / 登録完了','Not started / Some registered / All registered') ?> · pending / partial / complete<input type="text" readonly value="{{cf.registration_status}}"></label>
+    <label><?= $tr('已登记人数 / 总人数','登録人数 / 総人数','Registered / total guests') ?> · n/N<input type="text" readonly value="{{cf.registration_progress}}"></label>
+    <label><?= $tr('剩余未登记人数','未登録の人数','Guests remaining') ?><input type="text" readonly value="{{cf.registration_remaining}}"></label>
+    <p class="help"><?= $tr('本系统不会自动发送提醒。登记完成不代表身份已核实。','このシステムはリマインダーを自動送信しません。登録完了は本人確認の証明ではありません。','This system sends no automatic reminders. Completion is not proof of identity.') ?></p>
+    </details>
     <?php if ($c['enabled']): ?>
-    <label><?= $tr('复制到 Hostex 消息模板','Hostex のメッセージテンプレートにコピー','Copy into your Hostex message template') ?>
-    <input type="text" readonly value="{{cf.registration_link}}"></label>
-    <p class="help"><?= $tr('请设置 cron 每分钟运行一次','cron で毎分実行してください：','Use cron to run this command every minute:') ?> <code>php hostex_worker.php</code></p>
+    <?= $form ?>
+    <h4><?= $tr('登记进度（可选）','登録状況（任意）','Registration progress (optional)') ?></h4>
+    <label><input type="checkbox" name="progress" value="1" <?= $c['progress']?'checked':'' ?>> <?= $tr('回写进度到 Hostex 自定义字段','進捗を Hostex のカスタム項目に書き戻す','Write progress to Hostex custom fields') ?></label>
+    <label><input type="checkbox" name="tags" value="1" <?= $c['tags']?'checked':'' ?>> <?= $tr('同步订单标签（需启用进度回写）','予約タグも同期する（進捗の書き戻しが必要）','Sync reservation tags (requires progress writeback)') ?></label>
+    <p class="help"><?= $tr('标签同步需添加和删除权限。以下名称仅供系统使用：','タグ同期には追加・削除権限が必要です。次の名前はシステム専用です：','Tag sync requires permission to add and remove tags. Reserve these names for this system:') ?> 未登记 · 部分登记 · 登记完成<br>
+    <?= $tr('关闭后不会清除 Hostex 中已有的进度字段值或标签。','無効にしても Hostex の既存の進捗値やタグは削除されません。','Turning these options off leaves existing progress values and tags in Hostex.') ?></p>
+    <button name="action" value="hostex_progress"><?= $tr('保存进度设置','進捗設定を保存','Save progress settings') ?></button></form>
     <?= $form ?><button name="action" value="hostex_sync_now"><?= $tr('立即同步','今すぐ同期','Sync now') ?></button></form>
     <?php try {
         $health=hx_health();

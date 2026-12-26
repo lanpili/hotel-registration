@@ -46,7 +46,7 @@ function hx_key(string $dir,bool $create): string {
 
 function hx_config(): array {
     $dir=hx_dir(false);
-    if (!$dir || !file_exists($dir.'/config.enc')) return ['enabled'=>false,'direct'=>false,'token'=>'','secret'=>'','base_url'=>'','mapping'=>[],'properties'=>[],'webhook_id'=>0];
+    if (!$dir || !file_exists($dir.'/config.enc')) return ['enabled'=>false,'direct'=>false,'token'=>'','secret'=>'','base_url'=>'','mapping'=>[],'properties'=>[],'webhook_id'=>0,'progress'=>false,'tags'=>false];
     $raw=@file_get_contents($dir.'/config.enc');
     if ($raw===false || strlen($raw)<29) throw new RuntimeException('hostex_config');
     $json=openssl_decrypt(substr($raw,28),'aes-256-gcm',hx_key($dir,false),OPENSSL_RAW_DATA,substr($raw,0,12),substr($raw,12,16));
@@ -54,6 +54,8 @@ function hx_config(): array {
     $config=json_decode($json,true,32,JSON_THROW_ON_ERROR)+['direct'=>false];
     // Retired configurations stay inert until an explicit local disable.
     if ($config['direct']) $config['enabled']=false;
+    $config['progress']=$config['enabled']===true && ($config['progress']??false)===true;
+    $config['tags']=$config['progress'] && ($config['tags']??false)===true;
     return $config;
 }
 
@@ -68,16 +70,20 @@ function hx_store(array $config): void {
 function hx_api(string $method,string $path,array $params=[]): array {
     $c=hx_config();
     if ($c['direct'] && $method!=='GET') throw new RuntimeException('hostex_read_only');
+    if (str_ends_with($path,'/tags') && !$c['tags']) throw new RuntimeException('hostex_disabled');
     return hx_request($c['token'],$method,$path,$params);
 }
 
 function hx_request(string $token,string $method,string $path,array $params=[]): array {
     // Stay codes are rawurlencoded by the worker; only ':' needs escaping.
-    $field=preg_match('~\Areservations/(?:[a-zA-Z0-9_-]|%3A)(?:[a-zA-Z0-9_.-]|%3A){0,127}/custom_fields\z~',$path);
+    $stay='~\Areservations/(?:[a-zA-Z0-9_-]|%3A)(?:[a-zA-Z0-9_.-]|%3A){0,127}/';
+    $field=preg_match($stay.'custom_fields\z~',$path);
+    $tag=preg_match($stay.'tags\z~',$path) && array_keys($params)===['tag_name']
+        && in_array($params['tag_name'],['未登记','部分登记','登记完成'],true);
     $allowed=match ($method) {
         'GET'=>$field || in_array($path,['properties','reservations'],true),
-        'POST'=>$path==='webhooks',
-        'DELETE'=>preg_match('~\Awebhooks/[1-9][0-9]*\z~',$path),
+        'POST'=>$tag || $path==='webhooks',
+        'DELETE'=>$tag || preg_match('~\Awebhooks/[1-9][0-9]*\z~',$path),
         'PATCH'=>$field,
         default=>false,
     };
@@ -88,7 +94,7 @@ function hx_request(string $token,string $method,string $path,array $params=[]):
         CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>15,CURLOPT_FOLLOWLOCATION=>false,
         CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
         CURLOPT_HTTPHEADER=>['Hostex-Access-Token: '.$token,'Accept: application/json','Content-Type: application/json']];
-    if ($method==='POST' || $method==='PATCH') $options[CURLOPT_POSTFIELDS]=json_encode($params,JSON_THROW_ON_ERROR);
+    if ($tag || $method==='POST' || $method==='PATCH') $options[CURLOPT_POSTFIELDS]=json_encode($params,JSON_THROW_ON_ERROR);
     $ch=curl_init();
     if (!$ch || !curl_setopt_array($ch,$options)) throw new RuntimeException('hostex_transport');
     $body=curl_exec($ch);

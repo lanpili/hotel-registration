@@ -155,6 +155,43 @@ function hx_previous(string $stay, string $reservation): int {
     return (int)($stmt->execute()->fetchArray(SQLITE3_NUM)[0]??0);
 }
 
+function hx_progress_enabled(array $config): bool {
+    return ($config['enabled']??false)===true && empty($config['direct']) && ($config['progress']??false)===true;
+}
+
+function hx_progress_fields(int $id, int $count): ?array {
+    $n = invitation_progress($id);
+    if ($n>$count) return null;
+    return ['registration_status'=>$n===0?'pending':($n===$count?'complete':'partial'),
+        'registration_progress'=>"$n/$count", 'registration_remaining'=>(string)($count-$n)];
+}
+
+function hx_needs_progress(array $config, array $order, array $old, int $previous): bool {
+    if (!hx_progress_enabled($config) || invitation_checkout($old['departure'])<=time()) return false;
+    if ($previous!==$old['hotel_id']) return true;
+    $fields = hx_progress_fields($old['id'],$old['guest_count']);
+    if ($fields===null) return true; // Let the job handle capacity conflicts, not the whole page.
+    foreach ($fields as $key=>$value) {
+        if (($order['custom_fields'][$key]??null)!==$value) return true;
+    }
+    return ($config['tags']??false)===true && (bool)hx_tag_changes($order,$fields['registration_status']);
+}
+
+function hx_tag_changes(array $order, string $status): array {
+    $labels = ['pending'=>'未登记','partial'=>'部分登记','complete'=>'登记完成'];
+    $tags = [];
+    foreach ($order['tags']??[] as $tag) {
+        $name = is_string($tag) ? $tag : ($tag['tag_name']??$tag['name']??null);
+        if (is_string($name)) $tags[] = $name;
+    }
+    $changes = [];
+    foreach ($labels as $key=>$name) {
+        if ($key!==$status && in_array($name,$tags,true)) $changes['DELETE'][] = $name;
+    }
+    if (!in_array($labels[$status],$tags,true)) $changes['POST'][] = $labels[$status];
+    return $changes;
+}
+
 function hx_sync_job(array $job, array $config): void {
     $stay = $job['stay'];
     if(str_starts_with($stay,'@')){
@@ -194,12 +231,33 @@ function hx_sync_job(array $job, array $config): void {
     $path = 'reservations/'.rawurlencode($stay).'/custom_fields';
     $link = $config['base_url'].'?r='.$token;
     // PATCH emits reservation_updated. The list endpoint can lag the field endpoint.
-    $current = hx_field(hx_api('GET',$path));
+    $data = hx_api('GET',$path);
+    $current = hx_field($data);
     $cancel = $order['status']==='cancelled';
-    if ($cancel ? $current!==$link : $current===$link) return;
-    $target = $cancel ? null : $link;
-    hx_api('PATCH',$path,['custom_fields'=>['registration_link'=>$target]]);
-    if (hx_field(hx_api('GET',$path))!==$target) throw new RuntimeException('hostex_verify');
+    if ($cancel && $current!==$link) return;
+    $target = ['registration_link'=>$cancel ? null : $link];
+    if (!$cancel && hx_progress_enabled($config)) {
+        $id = rows("SELECT id FROM invitations WHERE hotel_id=:hotel AND source='hostex' AND order_id=:stay",
+            compact('hotel','stay'))[0]['id'];
+        $target += hx_progress_fields($id,$order['number_of_guests']) ?? throw new RuntimeException();
+    }
+    $changes = array_filter($target,static fn($v,$k)=>($data['custom_fields'][$k]??null)!==$v,ARRAY_FILTER_USE_BOTH);
+    if ($changes) {
+        hx_api('PATCH',$path,['custom_fields'=>$changes]);
+        $verified = hx_api('GET',$path);
+        hx_field($verified);
+        foreach ($target as $key=>$value) {
+            if (($verified['custom_fields'][$key]??null)!==$value) throw new RuntimeException('hostex_verify');
+        }
+    }
+    if (isset($target['registration_status']) && ($config['tags']??false)===true) {
+        $status = $target['registration_status'];
+        $updates = hx_tag_changes($order,$status);
+        foreach ($updates as $method=>$names) {
+            foreach ($names as $name) hx_api($method,'reservations/'.rawurlencode($stay).'/tags',['tag_name'=>$name]);
+        }
+        if ($updates && hx_tag_changes(hx_current($reservation,$stay),$status)) throw new RuntimeException('hostex_verify');
+    }
 }
 
 function hx_reason(Throwable $e, string $fallback): string {
@@ -210,6 +268,27 @@ function hx_reason(Throwable $e, string $fallback): string {
 
 function hx_manual_sync(): void {
     hx_run(20,true,true);
+}
+
+// The worker lock excludes job completion during this cross-database handoff.
+// A crash after enqueue is replay-safe; a newer local generation stays dirty.
+function hx_drain_dirty(): void {
+    if (!rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hostex_dirty'")) return;
+    $now = time();
+    $dirty = rows("SELECT d.invitation_id,d.generation,i.order_id AS stay,i.hotel_id AS hotel
+        FROM hostex_dirty d JOIN invitations i ON i.id=d.invitation_id
+        WHERE i.source='hostex' AND i.status='active' AND i.expires_at>:now",compact('now'));
+    foreach ($dirty as $row) {
+        hx_exec("INSERT INTO jobs(stay,reservation,due)
+            SELECT stay,reservation,:now FROM managed WHERE stay=:stay AND hotel=:hotel AND expires>:now
+            ON CONFLICT(stay) DO UPDATE SET due=jobs.due
+            WHERE jobs.reservation=excluded.reservation AND jobs.state='pending'",
+            ['now'=>$now,'stay'=>$row['stay'],'hotel'=>$row['hotel']]);
+        if (hx_queue()->changes()) {
+            query('DELETE FROM hostex_dirty WHERE invitation_id=:id AND generation=:generation',
+                ['id'=>$row['invitation_id'],'generation'=>$row['generation']]);
+        }
+    }
 }
 
 function hx_run(int $limit, bool $scan=false, bool $manual=false): void {
@@ -232,6 +311,7 @@ function hx_run(int $limit, bool $scan=false, bool $manual=false): void {
             hx_exec("UPDATE jobs SET attempts=0,due=:now,state='pending' WHERE state='failed'",['now'=>time()]);
             hx_exec('UPDATE scan SET due=0');
         }
+        if (hx_progress_enabled($config)) hx_drain_dirty();
         $deadline = time()+20;
         if ($scan) {
             // Reserve time for pending jobs even during a long catch-up scan.
@@ -309,7 +389,8 @@ function hx_scan(array $config): bool {
                 if ((!$previous && !$old) || ($old && $old['status']==='cancelled' && !$matches)) continue;
             } elseif (($order['check_out_date']??'')<date('Y-m-d') ||
                 ($matches && $old['status']==='active' && $old['arrival']===($order['check_in_date']??null)
-                && $old['departure']===$order['check_out_date'] && $old['guest_count']===($order['number_of_guests']??null))) {
+                && $old['departure']===$order['check_out_date'] && $old['guest_count']===($order['number_of_guests']??null)
+                && !hx_needs_progress($config,$order,$old,$previous))) {
                 continue;
             }
             // Never reset an outstanding retry's backoff or exhausted attempt budget.

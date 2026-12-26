@@ -42,7 +42,16 @@ class InviteBackup(unittest.TestCase):
         """)
         with zipfile.ZipFile(archive, 'w') as z:
             z.writestr('manifest.json', manifest)
-            z.write(self.private/'hotel.sqlite', 'hotel.sqlite')
+            # Simulate a valid backup schema with adversarial token values;
+            # the local-only sync queue is never part of that schema.
+            snapshot=self.private/'untrusted.sqlite'
+            out=sqlite3.connect(snapshot)
+            try:
+                self.db.backup(out)
+                out.execute('DROP TABLE IF EXISTS hostex_dirty')
+            finally:
+                out.close()
+            z.write(snapshot, 'hotel.sqlite')
         self.db.executescript("""
             UPDATE invitations SET order_id='other', token='differentABC1234' WHERE id=42;
         """)

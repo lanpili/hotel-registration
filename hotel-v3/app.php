@@ -103,6 +103,9 @@ if($currentSchemaVersion<APP_SCHEMA_VERSION){
         exit($uiLanguage==='ja'?'データベース更新を完了できませんでした。':'数据库升级未完成；请检查升级前的备份后再重试。');
     }
 }
+if (!$isDemo && (PHP_SAPI==='cli' || ($_SERVER['REQUEST_METHOD']??'')==='POST')) {
+    invitation_watch_changes($db);
+}
 $slug=is_string($_GET['hotel']??null)?$_GET['hotel']:(is_string($_POST['hotel']??null)?$_POST['hotel']:'');
 $adminContext=in_array(basename((string)($_SERVER['SCRIPT_NAME']??'')),['admin.php','roster_export.php','file.php'],true);
 $hotelId=(int)($_GET['hotel_id']??$_POST['hotel_id']??($adminContext?($_SESSION['admin_hotel_id']??0):0));

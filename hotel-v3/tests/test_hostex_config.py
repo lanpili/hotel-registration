@@ -155,7 +155,64 @@ def test_manual_sync():
     ''')
 
 
+def test_progress():
+    run_php(r'''
+    function curl_exec($ch){throw new Exception('unexpected request');}
+    function flags($p,$t){$c=hx_config();check(($c['progress']??null)===$p && ($c['tags']??null)===$t);}
+    flags(false,false);
+    $c=hx_config();unset($c['progress'],$c['tags']);hx_store($c);flags(false,false);
+    $_POST=['progress'=>'1','tags'=>'1'];rejects(fn()=>hostex_admin('hostex_progress'));
+    $c['enabled']=true;hx_store($c);flags(false,false);
+    hostex_admin('hostex_progress');flags(true,true);
+    $_POST=['tags'=>'1'];hostex_admin('hostex_progress');flags(false,false);
+    $_POST=['progress'=>'1'];hostex_admin('hostex_progress');flags(true,false);
+    $_POST['tags']='1';hostex_admin('hostex_progress');hostex_admin('hostex_disable');flags(false,false);
+    hx_store(['progress'=>'false','tags'=>true]+$c);flags(false,false);
+    hx_store(['direct'=>true,'progress'=>true,'tags'=>true]+$c);rejects(fn()=>hostex_admin('hostex_progress'));
+    hostex_admin('hostex_disable');flags(false,false);
+    ''')
+
+
+def test_tag_api():
+    run_php(r'''
+    function curl_exec($ch){return '{"error_code":200}';}
+    $path='reservations/A%3AB.1/tags';$body=['tag_name'=>'未登记'];
+    $c=['enabled'=>true,'token'=>'mock','progress'=>true]+hx_config();hx_store($c);
+    rejects(fn()=>hx_api('POST',$path,$body));
+    $c['tags']=true;hx_store($c);
+    foreach(['POST','DELETE'] as $method){
+        foreach(['未登记','部分登记','登记完成'] as $tag){
+            hx_api($method,$path,['tag_name'=>$tag]);
+            check($options[CURLOPT_CUSTOMREQUEST]===$method && json_decode($options[CURLOPT_POSTFIELDS],true)===['tag_name'=>$tag]);
+        }
+        foreach([[],['tag_name'=>'other'],['tag_name'=>true],$body+['extra'=>1]] as $bad)rejects(fn()=>hx_api($method,$path,$bad));
+        foreach(['../','%2F','%2e','.',str_repeat('a',129)] as $bad)rejects(fn()=>hx_api($method,'reservations/'.$bad.'/tags',$body));
+    }
+    foreach(['GET','PATCH','PUT'] as $method)rejects(fn()=>hx_api($method,$path,$body));
+    hx_api('DELETE','webhooks/1');check(!isset($options[CURLOPT_POSTFIELDS]));
+    ''')
+
+
+def test_progress_panel():
+    run_php(r'''
+    function panel(){ob_start();hostex_panel();return ob_get_clean();}
+    check(!str_contains(panel(),'hostex_progress'));
+    hx_store(['enabled'=>true]+hx_config());
+    foreach(['zh'=>'登记进度','ja'=>'登録状況','en'=>'Registration progress'] as $lang=>$title){
+        $html=panel();check(str_contains($html,$title));
+        foreach(['link','status','progress','remaining'] as $key)check(substr_count($html,'readonly value="{{cf.registration_'.$key.'}}"')===1);
+        foreach(['pending','partial','complete','n/N','未登记','部分登记','登记完成'] as $word)check(str_contains($html,$word));
+        check(preg_match('~<form [^>]*><input name="csrf">((?:(?!</form>).)*)value="hostex_progress"~s',$html,$m));
+        foreach(['progress','tags'] as $key)check(str_contains($m[1],'name="'.$key.'"')&&!str_contains($m[1],'checked'));
+    }
+    $_POST=['progress'=>'1','tags'=>'1'];hostex_admin('hostex_progress');check(substr_count(panel(),'checked')===2);
+    ''')
+
+
 if __name__ == '__main__':
+    test_progress_panel()
+    test_tag_api()
+    test_progress()
     test_retired_direct()
     test_manual_sync()
     test_api_status()

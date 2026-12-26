@@ -34,3 +34,22 @@ function invitation_progress(int $id): int {
         WHERE invitation_id=:id AND deleted_at IS NULL', compact('id'));
     return (int)$result->fetchArray(SQLITE3_NUM)[0];
 }
+// Connection-local triggers never enter archives. Coalesce changes in the same
+// transaction as the booking; the worker alone decides whether to write back.
+function invitation_watch_changes(SQLite3 $db): void {
+    $db->exec('CREATE TABLE IF NOT EXISTS hostex_dirty(invitation_id INTEGER PRIMARY KEY,generation INTEGER NOT NULL)');
+    foreach ([
+        ['added','INSERT','NEW','1'],
+        ['removed','DELETE','OLD','1'],
+        ['edited','UPDATE','NEW','OLD.guest_count IS NOT NEW.guest_count OR OLD.deleted_at IS NOT NEW.deleted_at OR OLD.invitation_id IS NOT NEW.invitation_id'],
+        ['unlinked','UPDATE','OLD','OLD.invitation_id IS NOT NEW.invitation_id'],
+    ] as [$name,$event,$row,$condition]) {
+        $db->exec("CREATE TEMP TRIGGER hx_{$name} AFTER {$event} ON main.bookings
+            WHEN {$row}.invitation_id IS NOT NULL AND ($condition)
+            BEGIN
+                INSERT INTO hostex_dirty(invitation_id,generation)
+                SELECT id,1 FROM invitations WHERE id={$row}.invitation_id AND source='hostex'
+                ON CONFLICT(invitation_id) DO UPDATE SET generation=generation+1;
+            END");
+    }
+}
