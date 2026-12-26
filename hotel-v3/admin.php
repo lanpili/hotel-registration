@@ -6,6 +6,16 @@ require __DIR__.'/auto_backup.php';
 require_once __DIR__.'/updater.php';
 require_once __DIR__.'/update_feed.php';
 require_once __DIR__.'/integration.php';
+function registration_module(string $name):void {
+    if($name==='hostex'){
+        require_once __DIR__.'/hostex.php';
+        require_once __DIR__.'/hostex_sync.php';
+        require_once __DIR__.'/hostex_panel.php';
+    }else{
+        require_once __DIR__.'/sandbox.php';
+        require_once __DIR__.'/sandbox_panel.php';
+    }
+}
 require_once __DIR__.'/delivery.php';
 header('Cache-Control: no-store');
 $message='';$error=false;
@@ -52,6 +62,18 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             desk_log('login');header('Location: admin.php');exit;
         }else{
             require_admin();
+            if(is_string($action) && preg_match('/^(hostex|sandbox)_/', $action,$match)){
+                $module=$match[1];
+                $view='integration';
+                if(!in_array($_SERVER['HTTPS']??'',['on','1'],true))throw new RuntimeException('HTTPS required');
+                registration_module($module);
+                try{
+                    if($module==='hostex')hostex_admin($action);else sandbox_admin($action);
+                }catch(Throwable $failure){
+                    throw new RuntimeException(desk_text('操作未完成，请检查配置和输入。','設定と入力内容を確認してください。','Action failed. Check settings and input.'));
+                }
+                header('Location: admin.php?view=integration#module-'.$module,true,303);exit;
+            }
             if(is_string($action)&&str_starts_with($action,'integration_')&&!in_array($_SERVER['HTTPS']??'',['on','1'],true))throw new RuntimeException('HTTPS required');
             if($action==='logout'){desk_log('logout');$_SESSION=[];session_destroy();header('Location: admin.php');exit;}
             $auditBooking=null;
@@ -318,6 +340,13 @@ $authorized=admin();
 if($authorized && !empty($_SESSION['update_success'])){$message=t('更新完成。').' v'.$_SESSION['update_success'];unset($_SESSION['update_success']);}
 if($authorized){
     run_auto_backup();
+    if($_SERVER['REQUEST_METHOD']==='GET' && in_array($view,['records','integration'],true) && in_array($_SERVER['HTTPS']??'',['on','1'],true)){
+        try{
+            require_once __DIR__.'/hostex.php';
+            require_once __DIR__.'/hostex_sync.php';
+            if(!empty(hx_config()['enabled']))hx_tick();
+        }catch(Throwable){error_log('Hostex: scheduled check unavailable');}
+    }
     if(in_array($view,['records','integration'],true)){
         try{desk_trim_delivered();}catch(Throwable){error_log('Hotel: delivery log cleanup failed');}
     }
@@ -392,6 +421,10 @@ if(!$authorized): ?>
 <section class="card"><h2><?= e(t('系统名称')) ?></h2><p class="help"><?= e(t('后台页眉显示名称；不影响客人看到的酒店名称。')) ?></p><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="save_system_name"><div class="grid"><label class="field"><span><?= e(t('系统名称')) ?></span><input type="text" name="system_name" value="<?= e(setting('system_name')) ?>" maxlength="100"></label></div><div class="actions"><button class="secondary"><?= e(t('保存')) ?></button></div></form></section>
 <form class="settings-logout" method="post" action="admin.php"><?= csrf_field() ?><input type="hidden" name="action" value="logout"><button class="secondary"><?= e(t('退出登录')) ?></button></form>
 <?php elseif($view==='integration'): ?>
+<?php if(in_array($_SERVER['HTTPS']??'',['on','1'],true)): ?>
+<div id="module-sandbox"><?php registration_module('sandbox'); sandbox_panel(); ?></div>
+<div id="module-hostex"><?php registration_module('hostex'); hostex_panel(); ?></div>
+<?php else: ?><p class="help"><?= e(desk_text('请通过 HTTPS 使用模拟登记和 Hostex 对接。','テスト登録と Hostex 連携には HTTPS が必要です。','Use HTTPS for test registrations and Hostex.')) ?></p><?php endif; ?>
 <?php define('HOTEL_ADMIN_GUIDE', true); require __DIR__.'/webhook_guide.php'; ?>
 <section class="card integration"><h2><?= e(t('外部系统对接')) ?></h2><p class="help"><?= e(t('GET API 仅返回记录事实；新安装保持关闭。测试事件只有管理员主动触发时才会投递。')) ?></p>
 <?php if(isset($newToken)): ?><div class="notice">API Token（<?= e(t('仅显示一次')) ?>）：<code><?= e($newToken) ?></code></div><?php unset($newToken);endif; ?>

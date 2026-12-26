@@ -5,6 +5,16 @@ function guest_text(string $zh,string $ja,string $en): string {
     return match($lang){'zh'=>$zh, 'ja'=>$ja, default=>$en};
 }
 
+function sandbox_warning(): string {
+    global $lang;
+    return match($lang){
+        'zh'=>'测试登记 · 仅限虚拟资料，禁止填写真实个人信息或上传护照。',
+        'zh-TW'=>'測試登記 · 僅限虛擬資料，禁止填寫真實個人資訊或上傳護照。',
+        'ko'=>'테스트 등록 · 가상 정보만 사용하세요. 실제 개인정보 입력 및 여권 업로드 금지.',
+        'ja'=>'テスト登録 · 架空の情報専用。個人情報の入力・旅券のアップロードは禁止です。',
+        default=>'Test registration · Synthetic data only. No personal information or passport uploads.'};
+}
+
 function guest_messages(): array {
     $messages = [
         'party'=>["已登记 {done}/{total} 人，剩余 {left} 人。", "{total}名中{done}名登録済み、残り{left}名です。", "Registered: {done}/{total} · Remaining: {left}"],

@@ -57,7 +57,7 @@ class Invitations(unittest.TestCase):
                          ('2030-01-02','2030-01-03','2030-01-01'))
         self.assertEqual(self.db.execute('SELECT count(*) FROM integration_outbox').fetchone()[0], 0)
         self.assertIsNone(self.db.execute('SELECT invitation_id FROM bookings').fetchone()[0])
-        self.assertEqual(self.php("require 'version.php'; echo APP_VERSION, ':', APP_SCHEMA_VERSION;"), '3.6.0:4')
+        self.assertEqual(self.php("require 'version.php'; echo APP_VERSION, ':', APP_SCHEMA_VERSION;"), '3.7.0:4')
 
     def test_invalid_legacy_correction(self):
         self.fixture(3)

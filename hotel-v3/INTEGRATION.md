@@ -1,8 +1,19 @@
-# 登记对接 v3.6.0
+# 登记对接 v3.7.0
+
+## 内置 Hostex 与虚拟登记（可选）
+
+管理员打开「系统设置 → 外部系统对接」。两项功能均在现有网站运行，不需要另设服务器。主导航仍为登记记录、住宿者名簿、酒店管理和系统设置。不使用 Hostex 时保持关闭，固定链接和下方通用 API 可独立使用。
+
+1. **先试填**：创建虚拟登记链接，仅用虚构姓名、日期和人数。不要输入真实凭据、证件或住客信息。测试与正式登记、名簿和外部同步隔离；链接有效期 24 小时，试完可立即清除。试填成功不代表 Hostex 授权、字段写入或消息模板已验证。
+2. **权限与映射**：在受保护的 HTTPS 后台配置网站公网地址（含安装子目录）。按 Hostex 房源 ID 逐一匹配启用中的本地酒店，核对后再开启同步。仅授权所需的房源和订单读取、订单自定义字段 `registration_link` 的读写权限，另确认账号可配置 Webhook。不要按显示名称猜测映射。
+3. **凭据**：Hostex API 令牌与 Webhook 密钥加密保存在服务端。将 `ARASHI_SECRET_DIR` 放在网站目录外，限制为运行账号可访问，确保 Web PHP 和定时任务使用同一目录。网站备份不含 Hostex 令牌；迁站或恢复后先检查授权和映射，必要时重新配置。不要在仓库、聊天、日志或测试样例中写入真实凭据。
+4. **入站通知**：将 Hostex 的订单事件发往本站 HTTPS `hostex_webhook.php`，配置对应的校验密钥。它不同于下文登记完成后向外发送的 Webhook。只把通知当作同步触发信号，按订单回查状态并核对映射；不要凭通知正文改订单或联系客人。代理应保留校验所需的请求头和原始请求体，避免记录密钥、完整链接及正文。
+5. **定时处理**：建议用站点运行账号通过 cron 定期执行 `php /绝对路径/hotel-v3/hostex_worker.php`，使用与网站兼容的 PHP CLI。检查执行结果及订单字段，不能只看 Webhook 返回码。由 Hostex 模板发送链接；确认普通及临近入住订单都能及时替换字段前，保留原固定链接模板。
+
 
 ## 订单专用登记链接（可选）
 
-先打开后台完成 schema 4 迁移。历史记录优先使用有效的实际时间，缺失端沿用原日期；如果合成后的时间范围无效，就沿用原来的一对日期。仅在日期变化时追加纠正版本供增量查询，不补发 Webhook。原通用登记链接仍可用，订单链接不依赖 URL 重写，也不启用订单文件导入。
+以下授权用于自建系统调用通用 API，不是 Hostex 令牌。3.6.0 升级沿用 schema 4，无需迁移。更早版本先打开后台完成迁移。历史记录优先使用有效的实际时间，缺失端沿用原日期；如果合成后的时间范围无效，就沿用原来的一对日期。仅在日期变化时追加纠正版本供增量查询，不补发 Webhook。原通用登记链接仍可用，订单链接不依赖 URL 重写，也不启用订单文件导入。
 
 **授权**：启用外部系统 API，签发仅限目标房源的 Token。所有请求必须使用 HTTPS 和 `Authorization: Bearer <API_TOKEN>`。写入默认关闭；另在 Web PHP 进程环境中配置 `ARASHI_INVITATION_KEY`（例如由 `openssl rand -hex 32` 单独生成，至少 32 字符，与 Token 不同），重载 PHP 后由可信订单服务器在 POST 的 `X-Invitation-Key` 请求头传入。此密钥为本安装共享的附加写入凭证，不能扩大 Token 的房源范围。移除环境变量并重载即可关闭写入；不需新增菜单。代理须传递这两个头并由服务端正确设置 HTTPS。不要将凭证、链接或查询串记入日志、前端代码或仓库。
 
@@ -96,6 +107,6 @@ PHP CLI 在 PATH，Python 3.11+ 安装 cryptography 和 requests 后从仓库根
     php hotel-v3/tests/targets.php
     python hotel-v3/tests/run.py
     php tools/build-release-v3.php
-    python tools/test-upgrade.py release/v3/online-v3-3.6.0
+    python tools/test-upgrade.py release/v3/online-v3-3.7.0
 
 run.py 使用临时 SQLite 和 PHP CLI 模拟请求，临时副本替换 DNS 固定地址连接本地 TLS 接收器，提前到期模拟补发。正式服务器路由、实际 CRON 和 Hermes 需另验。后续版本构建后只将 online-v3-X.Y.Z 下的 ZIP 和 latest.json 一次提交到 GitHub updates 分支。main 保存源代码。发布不会自动安装。

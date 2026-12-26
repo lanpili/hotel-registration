@@ -1,0 +1,18 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI!=='cli') { http_response_code(404); exit; }
+ini_set('display_errors','0');
+set_exception_handler(static function (Throwable $e) {
+    fwrite(STDERR,"Hostex worker unavailable.\n");
+    exit(1);
+});
+define('REG_API',true);
+require_once __DIR__.'/app.php';
+require_once __DIR__.'/integration.php';
+require_once __DIR__.'/hostex.php';
+require_once __DIR__.'/hostex_sync.php';
+$enabled = !empty(hx_config()['enabled']);
+if ($enabled) hx_run(20,true);
+$status = ['enabled'=>$enabled]+hx_health();
+echo json_encode($status,JSON_THROW_ON_ERROR).PHP_EOL;
+exit($status['failed'] || $status['scan_failures'] ? 1 : 0);

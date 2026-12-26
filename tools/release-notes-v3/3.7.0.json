@@ -1,0 +1,5 @@
+{
+    "zh": "系统设置 → 外部系统对接新增可选 Hostex 订单链接同步和 24 小时隔离的虚拟登记测试，无需另设服务器。请核对房源映射与权限，建议配置定时任务。备份不含 Hostex 令牌。保留四个主菜单。3.6.0 升级无需迁移数据库，结构仍为 4。更新前请停写并验证完整备份。",
+    "ja": "システム設定の外部連携に、任意の Hostex 予約リンク同期と、24 時間で失効する独立したテスト登録を追加。別サーバーは不要です。施設の対応と権限を確認し、定期実行を設定してください。バックアップに Hostex トークンは含まれません。メニューは従来の 4 項目です。3.6.0 からの更新は DB 構造 4 のままです。更新前に書き込みを止め、完全バックアップを検証してください。",
+    "en": "Integration settings now offer optional Hostex reservation link sync and isolated 24-hour test registrations. No separate server or new tab is needed. Check property mappings and permissions; cron is recommended. Backups exclude the Hostex token. Upgrading from 3.6.0 requires no migration (schema 4). Pause writes and verify a full backup before updating."
+}

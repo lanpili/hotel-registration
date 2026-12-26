@@ -11,7 +11,8 @@ import zipfile
 
 BASES = [('3.1.8','5182f29560678fa745de84c8f046f90f933d8a80','2'),
          ('3.5.0','34cc4d43058b7d822089367d6a2845b2fd24d93f','3'),
-         ('3.5.1','eca41dc9e5969695e61ece8879cffc958c7c02a1','3')]
+         ('3.5.1','eca41dc9e5969695e61ece8879cffc958c7c02a1','3'),
+         ('3.6.0','8ed8a1eaca2b43f458f1f010313afb4ca2b612f6','4')]
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1]).resolve()
 feed = json.loads((OUT / 'latest.json').read_text())
@@ -25,6 +26,9 @@ with zipfile.ZipFile(package) as archive:
     assert manifest['version'] == version
     allowed = set(manifest['files'])
     assert {'invitations.php','invitation_api.php','desk.php','orders.php','orders_panel.php','orders_import.php','monthly.php','languages.php','assets/desk.css'} <= allowed
+    modules = {'hostex.php','hostex_panel.php','hostex_webhook.php','hostex_worker.php',
+               'hostex_sync.php','sandbox.php','sandbox_panel.php'}
+    assert not modules - allowed, modules - allowed
     assert set(archive.namelist()) == {'manifest.json'} | {'payload/'+n for n in allowed}
     for name in allowed:
         assert not name.startswith(('private/', 'tests/'))
@@ -72,6 +76,10 @@ def upgrade(tmp, old, base, schema):
     db = site/'private/hotel.sqlite'
     with sqlite3.connect(db) as conn:
         assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==(schema,)
+        if schema=='4':
+            conn.execute("""INSERT INTO invitations(hotel_id,source,order_id,token,arrival,departure,guest_count,expires_at)
+                            VALUES(1,'demo','Example','DemoInviteToken1','2027-01-02','2027-01-03',2,strftime('%s','now')+86400)""")
+            conn.execute('UPDATE bookings SET invitation_id=1 WHERE id=1')
         if schema=='3':
             conn.execute("""INSERT INTO admin_audit(occurred_at,admin_id,operator,action,hotel_id,outcome)
                             VALUES('2025-01-01',1,'Operator','monthly_xlsx',1,'ok')""")
@@ -79,6 +87,8 @@ def upgrade(tmp, old, base, schema):
     marker=site/'private/files/sample/marker'
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_bytes(b'Example attachment marker')
+    snapshots=site/'private/migration-snapshots'
+    prior_snapshots=set(snapshots.glob('*.sqlite'))
     before=hashlib.sha256(db.read_bytes()).digest()
     # Pass filenames through argv-independent PHP string literals.
     manifest_path=json.dumps(str(OUT/'latest.json'))
@@ -91,13 +101,17 @@ def upgrade(tmp, old, base, schema):
         assert conn.execute('PRAGMA integrity_check').fetchone()==('ok',)
         assert not conn.execute('PRAGMA foreign_key_check').fetchall()
         assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==('4',)
-        assert conn.execute('select reference,submission_hash,invitation_id from bookings').fetchone()==('Example',None,None)
+        assert conn.execute('select reference,submission_hash,invitation_id from bookings').fetchone()==('Example',None,1 if schema=='4' else None)
         assert conn.execute('select name from guests').fetchone()==('Demo',)
         assert conn.execute('select count(*) from integration_changes').fetchone()==(1,)
         assert conn.execute("select value from settings where key='integration_api'").fetchone()==('1',)
         assert conn.execute('select count(*) from integration_outbox').fetchone()==(0,)
     conn.close()
-    assert len(list((site/'private/migration-snapshots').glob(f'schema-{schema}-*.sqlite')))==1
+    if schema=='4':
+        assert set(snapshots.glob('*.sqlite'))==prior_snapshots
+        assert php("require_once 'invitations.php';echo invitation_resolve('DemoInviteToken1')['order_id'],':',invitation_progress(1);")=='Example:1'
+    else:
+        assert len(list(snapshots.glob(f'schema-{schema}-*.sqlite')))==1
     for name in allowed:
         assert (site/name).read_bytes()==(ROOT/'hotel-v3'/name).read_bytes(),name
     for entry in ['orders_import.php','orders.php','orders_panel.php']:
