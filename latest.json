@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "3.5.1",
+    "version": "3.6.0",
     "min_php": "8.1.34",
-    "size": 146866,
-    "sha256": "3d1442b1a54d1e5096a818f3f3b874e372c76ccf3128687bffd162997adcc05a",
+    "size": 147967,
+    "sha256": "b45072f7db0330f2d3fcf906c74c4ff174fdbad63be33dad031fc0c89a7def97",
     "notes": {
-        "zh": "登录直接进入登记记录，简化为登记、名簿、月报、酒店和设置五项。移除经营概览、订单核对及导入；旧快照不主动删除，如已安排导入任务请停用。客人登记页自动匹配五种语言，手动选择优先。各酒店链接保持不变。3.5.0 数据库结构不变；3.1.8 升级会迁移至结构 3，请先停写并核验备份。",
-        "ja": "ログイン後は登録一覧を表示し、メニューを5項目に整理。営業概要・予約照合・予約データ取込を廃止しました。既存データは削除しません。取込ジョブは停止してください。宿泊者画面はブラウザーに応じて5言語を自動選択し、手動選択を優先。施設別URLに変更はありません。3.5.0からはDB変更なし。3.1.8からは構造3へ移行します。更新前に書き込みを停止し、バックアップを確認してください。",
-        "en": "Open registrations on sign-in with five main sections. Retire the operations overview, order matching and imports. Existing snapshots are left untouched; disable any scheduled import jobs. Guest forms match five browser languages, with manual selection taking priority. Property links are unchanged. No schema change from 3.5.0. Updates from 3.1.8 migrate to schema 3. Pause writes and verify backups first."
+        "zh": "新增可选的订单专属短链接 API，沿用网站域名。住客可修改预填日期、分开登记，固定酒店链接继续有效。登记记录和住宿者名簿统一住宿日期。移除月度统计及其 Excel 导出，保留历史日志和每月备份。外部系统需另行配置签发和发送。数据库升级至结构 4，更新前停写并验证完整备份，回退需配套恢复原数据库及附件。",
+        "ja": "任意の予約別登録リンクAPIを追加。施設別の固定URLも引き続き利用できます。日程の修正と分割登録に対応し、一覧と名簿の宿泊日を一本化しました。月次集計とそのExcel出力は廃止し、過去の操作ログと月次バックアップは維持します。リンクの発行・送信には外部連携が必要です。DB構造4へ移行するため、更新前に書き込みを停止し、完全バックアップを検証してください。復元時は旧DBと添付ファイルも必要です。",
+        "en": "Optional API for short reservation links on the existing site. Guests can edit prefilled dates and register in groups. Fixed property links still work. Records and rosters share stay dates. Monthly reports and their Excel exports are retired. Audit history and monthly backups remain available. External issuance and delivery require configuration. Pause writes and verify a full backup before migration to schema 4. Rollback requires the matching database and attachments."
     }
 }
