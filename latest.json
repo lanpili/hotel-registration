@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "3.7.2",
+    "version": "3.7.3",
     "min_php": "8.1.34",
-    "size": 173126,
-    "sha256": "da18bfaf6c6a46048bbdcf876cfbc5a5d40ea7e1536c3f7094548b6056caf599",
+    "size": 174111,
+    "sha256": "3efeeeb70b51158f98345bcfe36b80d903b6240b6cbdd0f0c722b59c21aedaa1",
     "notes": {
-        "zh": "新增可选 Hostex 订单号只读直连，默认关闭，保留随机码模式。订单号不是保密凭证，启用前请验证模板替换。新旧正式专属链接均于订单退房日日本时间 11:00 失效。更新前请备份。",
-        "ja": "Hostex 予約番号による読み取り専用の直接照会を追加（初期状態は無効）。予約番号は秘密情報ではありません。テンプレートを検証してください。既存を含む本番の予約別リンクはチェックアウト日11時（日本時間）に失効します。更新前にバックアップしてください。",
-        "en": "Optional read-only Hostex reservation lookup, off by default. Reservation codes are not secrets. Verify template substitution first. New and existing live stay links expire at 11:00 JST on checkout day. Back up before upgrading."
+        "zh": "可选回传登记进度及订单标签，默认关闭。新增后台三语设置说明。停用订单号直连，旧 ?o= 链接失效。保留随机码和固定链接，优先处理订单通知，显示定时任务最近启动时间。升级前备份并替换旧直连入口，升级不会自动启用同步或创建定时任务。",
+        "ja": "登録進捗・予約タグの連携（初期状態は無効）と設定ガイドを追加。予約番号リンク（?o=）を廃止。ランダムリンクと固定リンクは維持。注文通知を優先し、定期処理の最終起動時刻を表示します。更新前にバックアップし、旧リンクを差し替えてください。同期と定期処理は自動設定されません。",
+        "en": "Optional registration progress and tag sync (off by default), with setup guidance. Retires reservation code links (?o=). Random and fixed links remain available. Prioritizes reservation events and shows the latest CLI worker start. Back up and replace old direct links before upgrading. No automatic sync activation or cron installation."
     }
 }
