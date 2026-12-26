@@ -1,42 +1,33 @@
 import pathlib
-import re
-import sqlite3
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IntegrationContractTests(unittest.TestCase):
-    def test_schema_migration_is_forward_only_preserves_api(self):
-        source = (ROOT / "schema_migrations.php").read_text(encoding="utf-8")
-        self.assertIn("integration_tokens", source)
-        self.assertIn("integration_revisions", source)
-        ddl = re.search(r'\$db->exec\("(CREATE TABLE integration_tokens.*?CREATE INDEX bookings_deleted_hotel_arrival[^\"]*)"\);', source, re.S)
-        self.assertIsNotNone(ddl)
-        db = sqlite3.connect(":memory:")
-        self.addCleanup(db.close)
-        db.execute("CREATE TABLE bookings(id INTEGER PRIMARY KEY, hotel_id INTEGER, arrival TEXT, deleted_at TEXT, reference TEXT, departure TEXT)")
-        db.executescript(ddl.group(1))
-        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        self.assertTrue({"integration_tokens", "integration_revisions", "integration_rate"} <= tables)
-
-    def test_public_endpoint_is_get_only_and_bearer_protected(self):
-        source = (ROOT / "api" / "v1" / "registrations.php").read_text(encoding="utf-8")
-        self.assertIn("REQUEST_METHOD", source)
-        self.assertIn("HTTP_AUTHORIZATION", source)
-        self.assertIn("Cache-Control", source)
-
-    def test_revision_data_has_no_guest_fields(self):
-        source = (ROOT / "integration.php").read_text(encoding="utf-8")
-        self.assertIn("INSERT INTO integration_changes(booking_id,ref,revision", source)
-        self.assertIn("guest_count", source)
-        self.assertNotRegex(source, r"['\"]guest_names['\"]")
-        self.assertNotRegex(source, r"['\"]name['\"]\s*=>")
-
-    def test_api_uses_whitelisted_guest_names_and_date_filters(self):
-        source = (ROOT / "api" / "v1" / "registrations.php").read_text(encoding="utf-8")
-        for field in ("guest_names", "declared_guest_count", "check_in", "check_out", "data_issues"):
-            self.assertIn(field, source)
+    def test_tombstone_needs_no_application_or_database(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = pathlib.Path(tmp)
+            endpoint = site / 'api/v1/registrations.php'
+            endpoint.parent.mkdir(parents=True)
+            shutil.copy(ROOT / 'api/v1/registrations.php', endpoint)
+            for method, query in [('GET', 'registration_id=PRIVATE'), ('GET', 'route=relay'),
+                                  ('POST', 'route=relay'), ('OPTIONS', ''), ('HEAD', '')]:
+                with self.subTest(method=method, query=query):
+                    script = """
+                        $_SERVER['REQUEST_METHOD']=$argv[1];
+                        $_SERVER['HTTPS']='on';
+                        $_SERVER['HTTP_AUTHORIZATION']='Bearer '.str_repeat('x',42);
+                        parse_str($argv[2], $_GET);
+                        register_shutdown_function(function(){echo http_response_code();});
+                        require 'api/v1/registrations.php';echo 'continued';
+                    """
+                    result = subprocess.run(['php','-r',script,method,query], cwd=site, capture_output=True)
+                    self.assertEqual((result.returncode,result.stdout,result.stderr), (0,b'410',b''))
+            self.assertFalse((site/'private').exists())
 
     def test_retired_worker(self):
         for name in ('integration_worker.php','delivery.php','webhook_guide.php'):

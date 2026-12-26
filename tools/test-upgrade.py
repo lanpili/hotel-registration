@@ -21,7 +21,8 @@ BASES = [('3.1.0','57e6c06e519f4530d94fc3c7a61571ffd040d4ae','2'),
          ('3.7.4','a8964bb0ef2dd3ff9afd72458f6ccdd23aedb219','5'),
          ('4.0.0','9c69d5520fc14cb7708149f798b65e654e086c08','5'),
          ('4.0.1','1c82d74c436363e8a9f495adfe9435308ea799cd','5'),
-         ('4.0.2','e78d3169bcf0afd298367d9eef9cc0ea174cd324','5')]
+         ('4.0.2','e78d3169bcf0afd298367d9eef9cc0ea174cd324','5'),
+         ('4.0.3','f229416b5f97f7392975a9e485aaef643e1850ed','5')]
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1]).resolve()
 feed = json.loads((OUT / 'latest.json').read_text())
@@ -34,7 +35,7 @@ with zipfile.ZipFile(package) as archive:
     manifest = json.loads(archive.read('manifest.json'))
     assert manifest['version'] == version
     allowed = set(manifest['files'])
-    assert {'invitations.php','invitation_api.php','desk.php','orders.php','orders_panel.php','orders_import.php','monthly.php','languages.php','assets/desk.css'} <= allowed
+    assert {'api/v1/registrations.php','invitations.php','invitation_api.php','desk.php','orders.php','orders_panel.php','orders_import.php','monthly.php','languages.php','assets/desk.css'} <= allowed
     modules = {'key_controls.php','key_display.php','key_reveal.php','bot_key.php','relay_api.php','attendance_api.php','relay.php','attendance.php','relay_panel.php','hostex.php','hostex_panel.php','hostex_webhook.php','hostex_worker.php',
                'hostex_sync.php','hostex_direct.php','sandbox.php','sandbox_panel.php'}
     assert not modules - allowed, modules - allowed
@@ -85,6 +86,9 @@ def upgrade(tmp, old, base, schema):
     db = site/'private/hotel.sqlite'
     with sqlite3.connect(db) as conn:
         assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==(schema,)
+        # Old releases stored these credentials for both reads and invitations.
+        conn.execute("INSERT INTO integration_tokens(token_hash,hotel_ids,created_at,read_names) VALUES(?,'[1]','',1)",
+                     (hashlib.sha256(b'x'*42).hexdigest(),))
         if schema in ('4','5'):
             conn.execute("""INSERT INTO invitations(hotel_id,source,order_id,token,arrival,departure,guest_count,expires_at)
                             VALUES(1,'demo','Example','DemoInviteToken1','2027-01-02','2027-01-03',2,strftime('%s','now')+86400)""")
@@ -105,13 +109,21 @@ def upgrade(tmp, old, base, schema):
     assert php(f"$feed=parse_update_feed(file_get_contents({manifest_path}));stage_update_zip({archive_path},$feed);echo install_pending_update();")==version
     assert hashlib.sha256(db.read_bytes()).digest()==before
     assert php("echo APP_VERSION;")==version
+    gone=subprocess.run(['php','-r', """
+        $_SERVER['REQUEST_METHOD']='GET';$_SERVER['HTTPS']='on';
+        $_SERVER['HTTP_AUTHORIZATION']='Bearer '.str_repeat('x',42);
+        $_GET=['registration_id'=>'Example'];
+        register_shutdown_function(static function(){echo http_response_code();});
+        require 'api/v1/registrations.php';echo 'continued';
+    """],cwd=site,capture_output=True)
+    assert (gone.returncode,gone.stdout,gone.stderr)==(0,b'410',b''), old
     assert marker.read_bytes()==b'Example attachment marker'
     with sqlite3.connect(db) as conn:
         assert conn.execute('PRAGMA integrity_check').fetchone()==('ok',)
         assert not conn.execute('PRAGMA foreign_key_check').fetchall()
         assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==('5',)
         assert conn.execute('select reference,submission_hash,invitation_id from bookings').fetchone()==('Example',None,1 if schema in ('4','5') else None)
-        assert conn.execute('select name from guests').fetchone()==('Demo',)
+        assert conn.execute('select name,address,contact from guests').fetchall()==[('Demo','Sample','Example')]
         assert conn.execute('select count(*) from integration_changes').fetchone()==(1,)
         assert conn.execute("select value from settings where key='integration_api'").fetchone()==('1',)
         assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='integration_outbox'").fetchone(), 'obsolete notification queue remains'

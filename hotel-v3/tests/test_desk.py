@@ -167,13 +167,14 @@ class Desk(unittest.TestCase):
         self.assertEqual(self.get('view=records&flag=missing').count('class="card record"'),3)
         self.assertNotIn('desk-home',self.get('view=records'))
 
-    def test_api_only(self):
+    def test_static_integration_only(self):
         for lang in ('zh','ja','en'):
             page=self.get('view=integration&lang='+lang)
             self.assertNotIn('api_enabled',page)
             self.assertNotIn('id="legacy-read-keys"',page)
-            self.assertEqual(page.count('name="scopes[]"'),2)
-            self.assertIn('id="ai-copy"',page.split('id="module-bot"')[1].split('id="module-relay"')[0])
+            self.assertNotIn('name="scopes[]"',page)
+            self.assertNotIn('id="module-bot"',page)
+            self.assertNotIn('id="api-guide"',page)
             for key in ('webhook_url','webhook_enabled','integration_retention','data-delivery=','webhook-guide'):
                 self.assertNotIn(key,page)
         self.assertIsNone(self.db.execute("SELECT 1 FROM sqlite_master WHERE name='integration_outbox'").fetchone())

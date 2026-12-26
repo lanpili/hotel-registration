@@ -51,31 +51,31 @@ def test_relay():
         $ignore=false;$calls=[];
         relay_set_enabled(true);
         ok($calls===['GET','PATCH','GET'] && $hook['events']===[...$original['events'],'message_created']);
-        $token=relay_rotate();$h=relay_health();
-        ok($h['enabled'] && $h['has_token'] && strlen($token)>=43 && is_file($h['marker']));
-        $old=file_get_contents($h['marker']);
+        $h=relay_health();
+        ok($h['enabled'] && preg_match('/^events-[a-f0-9]{48}\.txt$/D',$h['marker']));
+        relay_set_enabled(true);ok(relay_health()===$h);
+        $feed=$h['marker'];$old=file_get_contents($feed);
+        ok(json_decode($old,true)===['v'=>1,'floor'=>0,'high'=>0,'events'=>[]]);
         $msg=['conversation_id'=>'0-123','message_id'=>'1-234','extra'=>'NEVER_STORE'];
         relay_message($msg);relay_message($msg);
-        ok(relay_health()['pending']===1 && $old!==file_get_contents($h['marker']) && (fileperms($h['marker'])&0004));
-        clearstatcache();ok(strlen($old)!==filesize($h['marker']));
+        ok($old!==file_get_contents($feed));
         ok(!str_contains(file_get_contents(hx_dir(false).'/relay.sqlite'),'NEVER_STORE'));
         require 'invitations.php';
         $db=new SQLite3(':memory:');
         $db->exec("CREATE TABLE invitations(id,hotel_id,order_id,guest_count,source);INSERT INTO invitations VALUES(1,2,'stay',3,'hostex');
             CREATE TABLE bookings(invitation_id,guest_count,deleted_at);INSERT INTO bookings VALUES(1,2,NULL)");
         relay_registration(1);relay_registration(1);
-        ok(relay_health()['pending']===2);
+        ok(relay_db()->querySingle('SELECT count(*) FROM events')===2);
         $db->exec('UPDATE bookings SET guest_count=1');relay_registration(1);
         $db->exec('UPDATE bookings SET guest_count=2');relay_registration(1);
-        ok(relay_health()['pending']===4);
+        ok(relay_db()->querySingle('SELECT count(*) FROM events')===4);
         """
         after=common+r"""
         $hook['events'][]='message_created';$h=relay_health();
-        ok($h['last_read'] && $h['last_received']);
-        relay_db()->exec('UPDATE events SET received=0');relay_cleanup();
-        ok(!relay_db()->querySingle('SELECT count(*) FROM events'));
+        ok($h['last_received'] && !isset($h['pending']));
+        ok(relay_db()->querySingle('SELECT count(*) FROM events')===5);
         relay_set_enabled(false);
-        ok(!relay_health()['has_token'] && !is_file($h['marker']) && $hook===$original);
+        ok(!relay_health()['enabled'] && !file_exists($h['marker']) && $hook===$original);
         """
         (site/'router.php').write_text("<?php if(!isset($_GET['plain'])) $_SERVER['HTTPS']='on'; return false;")
         with socket.socket() as sock:
@@ -83,8 +83,8 @@ def test_relay():
             port=sock.getsockname()[1]
         server=subprocess.Popen(['php','-S',f'127.0.0.1:{port}','router.php'],cwd=site,env=env,stderr=subprocess.DEVNULL)
         try:
-            token=subprocess.check_output(['php','-d','disable_functions=curl_exec,curl_getinfo,curl_setopt_array','-r',before+'echo $token;'],cwd=site,env=env,text=True)
-            def request(status,body=None,auth=token,path='/api/v1/registrations.php?route=relay'):
+            subprocess.check_output(['php','-d','disable_functions=curl_exec,curl_getinfo,curl_setopt_array','-r',before],cwd=site,env=env,text=True)
+            def request(status,body=None,auth='obsolete',path='/relay_api.php'):
                 conn=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
                 headers={'Authorization':'Bearer '+auth,'Content-Type':'application/json','Hostex-Webhook-Secret-Token':auth}
                 conn.request('GET' if body is None else 'POST',path,None if body is None else json.dumps(body),headers)
@@ -92,24 +92,15 @@ def test_relay():
                 assert res.status==status,(res.status,status)
                 if status==200: return json.loads(raw)
             for _ in range(50):
-                try: request(401,auth='wrong');break
+                try: request(410,auth='wrong');break
                 except ConnectionRefusedError: time.sleep(.02)
-            request(403,path='/relay_api.php?plain')
-            events=request(200)['events']
-            assert events==request(200,path='/relay_api.php')['events']
-            assert len(events)==4 and events==request(200)['events']
-            assert events[1]==dict(id=2,type='registration_changed',invitation_id=1,hotel_id=2,stay_code='stay',registered=2,expected=3,confirmed=None)
-            request(400,{'ack':[1,-1]});request(400,{'ack':list(range(1,102))})
-            assert request(200,{'ack':[1,2,3,4]})=={'acked':4}
-            assert request(200,{'ack':[1]})=={'acked':0}
+            request(410,path='/relay_api.php?plain')
+            request(410,{'ack':[1]})
             msg=dict(event='message_created',conversation_id='0-123',message_id='1-234')
+            request(403,msg,'secret','/hostex_webhook.php?plain')
             request(403,msg,'bad','/hostex_webhook.php')
             request(200,msg,'secret','/hostex_webhook.php')
-            assert not request(200)['events']
             msg['message_id']='other';request(200,msg,'secret','/hostex_webhook.php')
-            assert len(request(200)['events'])==1
-            subprocess.run(['php','-r',"require 'relay.php';relay_rotate();"],cwd=site,env=env,check=True)
-            request(401)
         finally:
             server.terminate();server.wait()
         subprocess.run(['php','-d','disable_functions=curl_exec,curl_getinfo,curl_setopt_array','-r',after],cwd=site,env=env,check=True)
@@ -121,7 +112,7 @@ def test_relay():
         assert worker.returncode==0 and not json.loads(worker.stdout)['enabled'],worker.stderr
 
 class RelayHTTP(unittest.TestCase):
-    def test_pickup_and_ack(self):
+    def test_static_only(self):
         test_relay()
 
 if __name__=='__main__': test_relay()

@@ -16,6 +16,8 @@ function hx_queue(): SQLite3 {
         CREATE INDEX IF NOT EXISTS jobs_due ON jobs(state,due);
         CREATE TABLE IF NOT EXISTS managed (stay TEXT PRIMARY KEY, reservation TEXT NOT NULL,
             hotel INTEGER NOT NULL, expires INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS relay_properties(stay TEXT PRIMARY KEY,reservation TEXT NOT NULL,property INTEGER NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS relay_property_cleanup AFTER DELETE ON managed BEGIN DELETE FROM relay_properties WHERE stay=OLD.stay; END;
         CREATE TABLE IF NOT EXISTS scan (id INTEGER PRIMARY KEY, offset INTEGER DEFAULT 0,
             due INTEGER DEFAULT 0, failures INTEGER DEFAULT 0, last_scan INTEGER DEFAULT 0,
             last_success INTEGER DEFAULT 0);
@@ -236,6 +238,8 @@ function hx_sync_job(array $job, array $config): void {
         $expires = invitation_checkout($order['check_out_date']);
         hx_exec('INSERT OR REPLACE INTO managed VALUES(:stay,:reservation,:hotel,:expires)',
             compact('stay','reservation','hotel','expires'));
+        hx_exec('INSERT OR REPLACE INTO relay_properties VALUES(:stay,:reservation,:property)',
+            compact('stay','reservation','property'));
     }
     $path = 'reservations/'.rawurlencode($stay).'/custom_fields';
     $link = $config['base_url'].'?r='.$token;

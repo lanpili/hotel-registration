@@ -1,10 +1,10 @@
 # Hotel Registration 4
 
-Current version: **4.0.3**. The application ID, installation folder and package prefixes retain `v3` for compatibility with installed updaters. Do not move the existing site. Hostex notifications are optional and disabled by default. See INTEGRATION.md before connecting a single consumer. Do not enable a second automatic responder.
+Current version: **4.1.0**. The application ID, installation folder and package prefixes retain `v3` for compatibility with installed updaters. Do not move the existing site. Hostex notifications are optional and disabled by default. See INTEGRATION.md before connecting a single consumer. Do not enable a second automatic responder.
 
 ## 从 3.1.8 / 3.5.0 / 3.5.1 / 3.6.0 / 3.7.0–3.7.4 升级与验收
 
-4.0.0 延续 3.7.4 数据库结构 5。升级会删除旧通知队列和相关设置，保留原订单链接、登记关联与 API 授权。
+4.1.0 延续 3.7.4 主数据库结构 5。保留原订单链接与登记关联。旧登记直查和通知领取接口已停用；升级网站不会自动替换外部机器人。请在「系统设置 → 外部系统对接」重新复制接入说明；先停止旧消费者，再启用新版，不能让两套程序同时回复。通知地址可直接读取明文标识，仅将完整说明交给可信 AI。无需登记网站密钥，Hostex 凭据仍须独立安全配置。
 
 1. 安排维护时段，暂停外部写入及队列任务。确认有数据库快照、附件和升级临时文件所需空间。保留网站目录、完整数据库、`private` 及站外对接密钥的受保护副本。旧版生成 ZIP 成功不等于可恢复：先在隔离副本演练，不要在正式网站试恢复。
 2. 管理后台 → 系统更新（新版在系统设置中） → 检查更新。确认版本、备份和恢复密钥后再安装。旧通用通知不会重发。结构 2、3 或 4 的旧库在首次请求时先保存迁移前 SQLite 快照，再逐步迁移至 5。数据库迁移失败时停止写入并查日志。
@@ -14,13 +14,13 @@ Current version: **4.0.3**. The application ID, installation folder and package 
 ## 后台使用
 
 - 登录后直接进入登记记录。没有酒店时进入酒店管理。主导航依次为登记记录、住宿者名簿、酒店管理和系统设置。已删除记录及更多筛选在登记页。同房源、同住宿日期出现同名人员只提示复核，不自动合并。
-- 登记记录可按到店、退房、在住（不含离店日）、全部相关（含离店日）查日期或区间，排序不再排除历史。CSV 按相同条件逐人导出。原本依赖包含退房日的日期筛选请显式使用 `mode=related`。对接程序请优先使用只读 API。
+- 登记记录可按到店、退房、在住（不含离店日）、全部相关（含离店日）查日期或区间，排序不再排除历史。CSV 按相同条件逐人导出。原本依赖包含退房日的日期筛选请显式使用 `mode=related`。仅在管理后台核对个人资料。
 - 「系统设置」包含系统名称、备份、更新、外部系统对接、操作日志、密码与退出。日志记录管理员、时间、动作和内部 ID；不记录住客正文、证件、搜索词、令牌或密码。下载日志表示请求，不代表文件已保存。日志保存在当前数据库，不因恢复旧备份覆盖。
 - 3.6.0 移除月度统计及其 Excel 导出。登录后，原月报和下载链接会打开登记记录，不再生成文件。历史导出日志、登记数据、名簿、CSV 导出和每月自动备份不受影响。升级包保留空壳 `monthly.php`，用于覆盖旧版文件。
 
 ## 订单专属登记（可选）
 
-- 线下预约沿用酒店原链接。专属链接可通过外部系统调用 `invitation_api.php` 签发，也可在「系统设置 → 外部系统对接」启用内置 Hostex 模块。无需另设服务器。先核对房源映射和权限，再配置 Webhook 和定时任务。Hostex 负责向住客发消息。
+- 线下预约沿用酒店原链接。原有独立邀请系统可继续使用 `invitation_api.php`，新安装请在「系统设置 → 外部系统对接」启用内置 Hostex 模块。无需另设服务器。先核对房源映射和权限，再配置 Webhook 和定时任务。Hostex 负责向住客发消息。
 - 同页的虚拟登记测试与正式记录、名簿及对外同步隔离。链接 24 小时后失效，也可手动清除。只用虚构资料，不要输入真实凭据或证件。详见 [对接指南](INTEGRATION.md)。
 - `?r=…` 在原安装目录打开，不需要第三方短网址服务。网站目录应以 `index.php` 为默认页。通过 HTTPS 分发给对应同组住客，不要公开、在统计工具中收集或在日志中保留完整查询串。持有链接的人员可以登记，链接本身不是身份认证。禁止缓存登记页及提交响应。
 - 自动选择酒店、预填订单日期和人数。客人可以修改日期、分次提交同行人；不回写原订单。请勿重复填写已经登记的人。登记进度表示已登记人数，不证明所有人的身份已经核验或已到店。
@@ -48,7 +48,7 @@ The application version and V3 database schema version are separate. The current
 
 For a future V3 schema change, increase APP_SCHEMA_VERSION and add every sequential, forward-only step to schema_migrations.php. Each step runs in a transaction. Before applying a step, V3 saves a private SQLite snapshot. Restoring an older V3-format backup applies the same registered V3 migration steps to a temporary copy before restore. Do not use this mechanism to import another application's data.
 
-3.7.4 移除通用出站 Webhook，旧通知设置和待发队列不再使用。升级前停用旧 integration_worker.php 计划任务并保存完整站外备份。只读 API、酒店授权、登记历史及 Hostex 入站订单事件继续保留。
+3.7.4 移除通用出站 Webhook，旧通知设置和待发队列不再使用。升级前停用旧 integration_worker.php 计划任务并保存完整站外备份。4.1.0 停止提供登记资料直查及通知领取接口。保留登记历史、Hostex 入站事件和既有独立邀请对接。
 
 使用站点账户每 5 分钟执行一次 `php /实际安装目录/hostex_worker.php`。CLI 和网站须使用兼容的 PHP 版本和相同的密钥目录。近期 7 天每小时核对，未来一年每天东京时间 03:00 起分段补漏。任务拥堵或失败时可能延后。访问后台不再驱动同步。最近运行仅表示 CLI 启动，不等于所有任务成功。升级不会替你安装定时任务。
 

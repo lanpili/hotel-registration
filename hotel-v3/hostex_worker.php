@@ -12,12 +12,12 @@ require_once __DIR__.'/integration.php';
 require_once __DIR__.'/hostex.php';
 require_once __DIR__.'/hostex_sync.php';
 require_once __DIR__.'/relay.php';
-try { relay_cleanup(); } catch (Throwable) { error_log('Relay cleanup unavailable.'); }
 $enabled = !empty(hx_config()['enabled']);
 if ($enabled) {
     hx_exec('UPDATE worker_health SET last_worker=:now WHERE id=1',['now'=>time()]);
     hx_run(20,true);
 }
+try { relay_feed_refresh(true); } catch (Throwable) { error_log('Relay feed refresh unavailable.'); }
 $status = ['enabled'=>$enabled]+hx_health();
 echo json_encode($status,JSON_THROW_ON_ERROR).PHP_EOL;
 exit($status['failed'] || $status['scan_failures'] ? 1 : 0);

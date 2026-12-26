@@ -11,39 +11,53 @@ class BotKey(unittest.TestCase):
             keys=Path(tmp)/'keys';keys.mkdir(mode=0o700)
             def php(body):return subprocess.check_output(['php','-d','session.save_path='+tmp,'-r',"$_SERVER['HTTPS']='on';"+body],env=dict(os.environ,ARASHI_SECRET_DIR=str(keys)),cwd=site,text=True)
             begin="require 'app.php';require_once 'integration.php';require_once 'bot_key.php';"
-            token=php(begin+"""$db->exec("INSERT INTO hotels(name,slug,folder_key,created_at) VALUES('Demo','one','one','');INSERT OR REPLACE INTO settings(key,value) VALUES('integration_api','0')");echo bot_change('bot_issue',['read']);""")
-            self.assertEqual(len(token),64)
-            self.assertEqual(php(begin+"try{bot_change('bot_issue',['read']);}catch(Throwable){echo 'blocked';}"),'blocked')
-            def get(h):return json.loads(php("$_SERVER['REQUEST_METHOD']='GET';$_SERVER['HTTP_AUTHORIZATION']='Bearer "+token+"';$_GET=['check_in'=>'2027-01-01','hotel_id'=>'"+str(h)+"'];require 'api/v1/registrations.php';"))
-            self.assertTrue(get(1)['success'])
+            setup=begin+"require_once 'relay.php';require_once 'key_display.php';"
+            deny="try{relay_rotate_url();}catch(RuntimeException){echo 'disabled';}"
+            self.assertEqual(php(setup+deny),'disabled')
+            seed='relay-'+'a'*48+'.txt'
+            php(setup+f"relay_db(true)->exec(\"UPDATE state SET marker='{seed}'\");")
+            token='b'*64
             state=keys/'bot-v1.json'
-            previous=json.loads(state.read_text());previous.pop('direct_scope',None)
-            state.write_text(json.dumps(previous))
-            self.assertFalse(get(1)['success']) # upgrades must not enable a disabled API
-            php(begin+"bot_change('bot_save',['read']);")
-            self.assertTrue(get(1)['success'])
-            php(begin+"""$db->exec("INSERT INTO hotels(name,slug,folder_key,created_at) VALUES('New','two','two','')");""")
-            self.assertTrue(get(2)['success'])
-            scope="foreach(['read','relay','attendance'] as $s)echo (int)bot_allowed('"+token+"',$s);"
-            self.assertEqual(php(begin+scope),'100')
-            self.assertEqual(php(begin+"bot_change('bot_save',['relay']);"+scope),'010')
-            self.assertFalse(get(1)['success'])
-            self.assertEqual(php(begin+"require_once 'key_display.php';echo key_verified('bot','1');"),token)
-            php(begin+"require_once 'relay.php';relay_db(true)->exec(\"UPDATE state SET marker='relay-test.txt'\");")
-            render=begin+"require 'relay_panel.php';$lang='en';relay_key_panel(true);"
-            html=php(render)
-            self.assertIn('data-key-kind="bot"',html)
-            self.assertIn('Notification token',html)
-            self.assertNotIn(token,html)
-            header="$_SERVER['REQUEST_METHOD']='GET';$_SERVER['HTTP_AUTHORIZATION']='Bearer "+token+"';"
-            self.assertEqual(json.loads(php(header+"require 'relay_api.php';")),{'events':[]})
-            routed="$_GET=['route'=>'relay'];require 'api/v1/registrations.php';"
-            forwarded=header.replace('HTTP_AUTHORIZATION','REDIRECT_HTTP_AUTHORIZATION')+"$_SERVER['HTTP_AUTHORIZATION']='';"
-            self.assertEqual(json.loads(php(forwarded+routed)),{'events':[]})
-            php(begin+"bot_change('bot_save',['read']);")
-            self.assertFalse(json.loads(php(header+routed))['ok'])
-            php(begin+"bot_change('bot_save',[]);")
-            self.assertNotIn('data-key-kind="bot"',php(render))
-            self.assertFalse(json.loads(php(header+"require 'relay_api.php';"))['ok'])
-
-            self.assertEqual(php(begin+"bot_change('bot_revoke',[]);"+scope),'000')
+            import hashlib
+            for scopes in (None, [], ['read']):
+                grant=dict(hash=hashlib.sha256(token.encode()).hexdigest())
+                if scopes is not None: grant['scopes']=scopes
+                state.write_text(json.dumps(grant))
+                self.assertEqual(php(setup+"echo (int)relay_health()['enabled'];"+deny),'0disabled')
+                php(setup+"relay_feed_refresh(true);")
+                self.assertFalse(list(site.glob('events-*.txt')))
+            grant['scopes']=['read','relay']
+            state.write_text(json.dumps(grant))
+            old=site/seed.replace('relay-', 'events-')
+            old.write_bytes(b'legacy')
+            (site/seed).write_text('old')
+            php(setup+"relay_message(['conversation_id'=>'c','message_id'=>'m']);relay_feed_refresh();")
+            self.assertEqual(old.read_bytes(),b'legacy')
+            self.assertEqual(php(setup+"echo (int)relay_health()['enabled'];"),'0')
+            worker="""
+                function curl_getinfo($ch,$key){return 200;}
+                function curl_exec($ch){
+                    $hook=['id'=>12,'manageable'=>true,'url'=>'https://test.example/hostex_webhook.php',
+                           'events'=>['reservation_created','reservation_updated','reservation_cancelled','message_created']];
+                    return json_encode(['error_code'=>200,'data'=>['webhooks'=>[$hook]]]);
+                }
+                relay_feed_refresh(true);
+            """
+            for enabled,hook in [('false',12),('true',13),('true',12)]:
+                config="hx_store(['enabled'=>%s,'direct'=>false,'webhook_id'=>%d,'secret'=>'secret','token'=>'test','base_url'=>'https://test.example/']);"%(enabled,hook)
+                subprocess.run(['php','-d','disable_functions=curl_exec,curl_getinfo','-r',"require 'relay.php';"+config+worker],
+                               env=dict(os.environ,ARASHI_SECRET_DIR=str(keys)),cwd=site,check=True)
+                if enabled=='false' or hook!=12:
+                    self.assertTrue(state.exists())
+                    self.assertEqual(php(setup+"echo (int)relay_health()['migration_pending'];"),'1')
+                    self.assertFalse(list(site.glob('events-*.txt')))
+            health=json.loads(php(setup+"echo json_encode(relay_health());"))
+            self.assertTrue(health['enabled'])
+            self.assertFalse((site/seed).exists())
+            self.assertFalse(old.exists())
+            self.assertFalse(state.exists())
+            frame=json.loads((site/health['marker']).read_text())
+            self.assertEqual(frame,dict(v=1,floor=0,high=1,events=[dict(id=1,type='message_created',
+                conversation_id='c',message_id='m',timestamp=health['last_received'])]))
+            php(setup+"hx_store(['enabled'=>false,'direct'=>false]);relay_set_enabled(false);relay_feed_refresh(true);")
+            self.assertEqual(php(setup+deny),'disabled')

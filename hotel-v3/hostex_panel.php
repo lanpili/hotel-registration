@@ -49,7 +49,7 @@ function hx_admin_action(string $action): void {
         $c=hx_config();
         // Saving a different token can also reset property mappings.
         if (in_array($action,['hostex_disable','hostex_map','hostex_save'],true)
-            && function_exists('relay_health') && relay_health()['enabled']) throw new RuntimeException('hostex_relay');
+            && function_exists('relay_accepts') && relay_accepts()) throw new RuntimeException('hostex_relay');
         if ($c['direct']) {
             if ($action!=='hostex_disable') throw new RuntimeException('hostex_disable_first');
             $c['direct']=false;

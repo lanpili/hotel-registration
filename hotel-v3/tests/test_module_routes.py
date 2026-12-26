@@ -31,11 +31,11 @@ class Routes(unittest.TestCase):
     get=test_desk.Desk.get
     def test_panels(self):
         page=self.get('view=integration')
-        for k in ['sandbox','hostex']:
+        for k in ['sandbox','hostex','relay']:
             self.assertTrue('id="module-'+k+'"' in page,k)
             self.assertFalse('id="module-'+k+'"' in self.get())
     def test_access(self):
-        for k in ['sandbox','hostex']:
+        for k in ['sandbox','hostex','relay']:
             (self.site/(k+'_panel.php')).write_text('<?php function '+k+'_admin(string $a):void{file_put_contents("called",$a);} function '+k+'_panel():void{}')
             self.allow_rejection=True
             self.php("$_SERVER['REQUEST_METHOD']='POST';$_POST=['csrf'=>'demo','action'=>'"+k+"_sample'];require 'admin.php';")

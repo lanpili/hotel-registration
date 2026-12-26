@@ -25,7 +25,7 @@ class Retirement(unittest.TestCase):
         subprocess.run(['php', '-r', "ini_set('session.save_path',getcwd()); require 'app.php'; require_once 'integration.php'; " + code],
                        cwd=self.site, check=True)
 
-    def test_upgrade_preserves_api_and_removes_delivery(self):
+    def test_upgrade_preserves_invitation_credentials_and_removes_delivery(self):
         for src in ROOT.glob('*.php'):
             shutil.copy(src, self.site)
         self.php('')
@@ -42,6 +42,7 @@ class Retirement(unittest.TestCase):
             INSERT INTO settings VALUES('integration_webhook','1'),('integration_webhook_url','https://receiver.invalid'),
               ('integration_retention','30'),('integration_api','1');
             INSERT INTO integration_tokens(token_hash,hotel_ids,created_at) VALUES('test','[1]','now');
+            INSERT INTO integration_rate VALUES('1',2,9999999999);
             INSERT INTO integration_changes(booking_id,revision,ref) VALUES(1,1,'abc');
             INSERT INTO hostex_dirty VALUES(42,1);
         """)
@@ -49,6 +50,7 @@ class Retirement(unittest.TestCase):
         self.assertEqual(db.execute("SELECT key,value FROM settings WHERE key LIKE 'integration_%'").fetchall(), [('integration_api','1')])
         self.assertEqual(db.execute("SELECT name FROM sqlite_master WHERE name IN ('integration_outbox','integration_settings','integration_revisions')").fetchall(), [])
         self.assertEqual(db.execute('SELECT token_hash FROM integration_tokens').fetchone(), ('test',))
+        self.assertEqual(db.execute('SELECT hits FROM integration_rate').fetchone(), (2,))
         self.assertEqual(db.execute('SELECT ref FROM integration_changes').fetchone(), ('abc',))
         self.assertEqual(db.execute('SELECT invitation_id FROM hostex_dirty').fetchone(), (42,))
 

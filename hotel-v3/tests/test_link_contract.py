@@ -21,8 +21,7 @@ function invitation_watch_changes(SQLite3 $db):void{}
 """)
         self.php("""require 'app.php';
 $db->exec("INSERT INTO hotels(name,slug,folder_key,created_at) VALUES('First','one','one',''),('Second','two','two','');
-INSERT INTO settings VALUES('default_hotel_id','1'),('integration_webhook','1'),('integration_api','1')");
-query("INSERT INTO integration_tokens(token_hash,hotel_ids,created_at,read_names) VALUES(:h,'[2]','',1)",['h'=>hash('sha256',str_repeat('x',42))]);""")
+INSERT INTO settings VALUES('default_hotel_id','1');");""")
 
     def php(self,body):
         result=subprocess.run(['php','-d','session.save_path='+str(self.site),'-r',body],cwd=self.site,capture_output=True,text=True)
@@ -36,7 +35,7 @@ query("INSERT INTO integration_tokens(token_hash,hotel_ids,created_at,read_names
                 if expect:self.assertEqual(s.split('|')[0],expect)
                 else:self.assertTrue(s.endswith('|410'),s[:120])
 
-    def test_bound_notification(self):
+    def test_bound_invitation_for_admin(self):
         payload=self.php("""require 'app.php';require 'integration.php';
 $db->exec('DROP TABLE IF EXISTS invitations;CREATE TABLE invitations(id INTEGER PRIMARY KEY,hotel_id INTEGER,source TEXT,order_id TEXT,arrival TEXT,departure TEXT,guest_count INTEGER,status TEXT,expires_at INTEGER)');
 if(!$db->querySingle("SELECT count(*) FROM pragma_table_info('bookings') WHERE name='invitation_id'"))$db->exec('ALTER TABLE bookings ADD COLUMN invitation_id INTEGER');
@@ -44,15 +43,13 @@ $db->exec("INSERT INTO invitations VALUES(42,2,'demo','order-private','2030-04-0
 INSERT INTO bookings(reference,hotel_id,arrival,departure,guest_count,created_at,invitation_id) VALUES('Example',2,'2030-04-02T15:00','2030-04-05T10:00',2,'2030-01-01T00:00:00+09:00',42)");
 integration_emit('registration.created',1);echo $db->querySingle("SELECT count(*) FROM sqlite_master WHERE name='integration_outbox'");""")
         self.assertEqual(payload,'0')
-        request="$_SERVER['HTTPS']='on';$_SERVER['REQUEST_METHOD']='GET';$_SERVER['HTTP_AUTHORIZATION']='Bearer '.str_repeat('x',42);$_SERVER['QUERY_STRING']='registration_id=Example';parse_str($_SERVER['QUERY_STRING'],$_GET);require 'api/v1/registrations.php';"
+        request="require 'app.php'; require_once 'integration.php'; echo json_encode(integration_invitation(rows('SELECT * FROM bookings WHERE id=1')[0],true));"
         data=json.loads(self.php(request))
-        self.assertEqual(data['data'][0]['invitation'],dict(id=42,dates_changed=True,registered=2,expected=4,source='demo',order_id='order-private',status='active'))
-        self.assertEqual(data['data'][0]['arrival_at'],'2030-04-02T15:00:00+09:00')
-        self.assertEqual(data['data'][0]['departure_at'],'2030-04-05T10:00:00+09:00')
+        self.assertEqual(data,dict(id=42,dates_changed=True,registered=2,expected=4,source='demo',order_id='order-private',status='active'))
         self.php("require 'app.php'; $db->exec('UPDATE invitations SET expires_at='.time());")
-        self.assertEqual(json.loads(self.php(request))['data'][0]['invitation']['status'],'expired')
+        self.assertEqual(json.loads(self.php(request))['status'],'expired')
         self.php("require 'app.php'; $db->exec(\"UPDATE invitations SET status='cancelled'\");")
-        self.assertEqual(json.loads(self.php(request))['data'][0]['invitation']['status'],'cancelled')
+        self.assertEqual(json.loads(self.php(request))['status'],'cancelled')
 
     def test_expired_post_is_json_no_fallback(self):
         for lang in ('zh','zh-TW','ko','ja','en'):

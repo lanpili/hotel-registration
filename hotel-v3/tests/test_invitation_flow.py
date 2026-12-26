@@ -81,10 +81,14 @@ class InvitationFlow(test_guest.Site):
             p.wait_for_selector('#success')
             ref=p.inner_text('#successReference')
             browser.close()
-        detail=api('api/v1/registrations.php?registration_id='+ref)[0]
-        self.assertEqual((detail['check_in'],detail['check_out']),('2099-01-02','2099-01-05'))
-        self.assertEqual(detail['invitation']['order_id'],'O-123')
-        self.assertTrue(detail['invitation']['dates_changed'])
+        detail=self.db.execute("""SELECT b.arrival,b.departure,i.order_id FROM bookings b
+            JOIN invitations i ON i.id=b.invitation_id AND i.hotel_id=b.hotel_id
+            WHERE b.reference=? AND b.hotel_id=2""",(ref,)).fetchone()
+        self.assertEqual(detail,('2099-01-02T17:00','2099-01-05T09:00','O-123'))
+        with self.assertRaises(HTTPError) as gone:
+            api('api/v1/registrations.php?registration_id='+ref)
+        with gone.exception as response:
+            self.assertEqual((response.code,response.read()),(410,b''))
         progress=api('invitation_api.php?hotel_id=2&source=demo&order_id=O-123')
         self.assertEqual((progress['progress'],progress['arrival'],progress['departure']),(1,'2099-01-01','2099-01-04'))
         self.assertIsNone(self.db.execute("SELECT 1 FROM sqlite_master WHERE name='integration_outbox'").fetchone())

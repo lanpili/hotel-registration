@@ -1,10 +1,17 @@
 import os, unittest
 import test_desk
+import tempfile
+from unittest.mock import patch
 
 class SaveAndSync(unittest.TestCase):
     php=test_desk.Desk.php
     get=test_desk.Desk.get
     def setUp(self):
+        secrets=tempfile.TemporaryDirectory()
+        self.addCleanup(secrets.cleanup)
+        env=patch.dict(os.environ,ARASHI_SECRET_DIR=secrets.name)
+        env.start()
+        self.addCleanup(env.stop)
         test_desk.Desk.setUp(self)
         (self.site/'hostex.php').write_text("""<?php
 function hx_dir(bool $create){return PRIVATE_DIR;}
@@ -18,6 +25,40 @@ function hx_api($method,$path,$params=[]){
         (self.site/'settings.json').write_text('{"enabled":true,"direct":false,"progress":false,"tags":false,"properties":[],"mapping":[],"token":"fake","secret":"fake","webhook_id":1,"base_url":"https://site.invalid/"}')
         self.view='view=integration'
         self.get(self.view,dict(csrf='demo',action='hostex_progress',progress='1',tags='1'))
+
+    def test_pending_legacy_guard(self):
+        import json
+        from pathlib import Path
+        grant=Path(os.environ['ARASHI_SECRET_DIR'])/'bot-v1.json'
+        grant.write_text(json.dumps(dict(hash='b'*64,scopes=['relay'])))
+        setup="require 'app.php';require_once 'relay.php';"
+        self.php(setup+"relay_db(true)->exec(\"UPDATE state SET marker='relay-"+'a'*48+".txt'\");")
+        page=self.get(self.view)
+        self.assertTrue('value="relay_disable"' in page)
+        self.assertFalse('value="relay_rotate"' in page)
+        self.allow_rejection=True
+        for action in ('hostex_disable','hostex_save','hostex_map'):
+            self.get(self.view,dict(csrf='demo',action=action,token='replacement'))
+            self.assertFalse((self.site/'called').exists())
+            self.assertTrue(json.loads((self.site/'settings.json').read_text())['enabled'])
+        self.get(self.view,dict(csrf='demo',action='relay_disable'))
+        self.assertFalse(grant.exists())
+        self.assertTrue('value="relay_enable"' in self.get(self.view))
+
+    def test_subscription_and_static_config(self):
+        suffix='abcdef01'*6
+        self.php("require 'app.php';require_once 'relay.php';relay_db(true)->exec(\"UPDATE state SET marker='events-"+suffix+".txt'\");")
+        page=self.get(self.view+'&lang=en')
+        self.assertIn('value="relay_disable"',page)
+        self.assertNotIn('value="relay_revoke"',page)
+        self.assertIn('value="relay_rotate"',page)
+        self.assertNotIn('Legacy queue',page)
+        self.assertIn('The old URL will stop working immediately',page)
+        self.assertIn('https://site.invalid/events-'+suffix+'.txt',page)
+        self.assertNotIn('relay-'+suffix+'.txt',page)
+        import html, json
+        cfg=json.loads(next(line for line in html.unescape(page).splitlines() if line.startswith('{"url":')))
+        self.assertEqual(cfg,dict(url='https://site.invalid/events-'+suffix+'.txt'))
 
     def test_save_then_sync(self):
         self.assertIn('data-hx-result="hostex_progress"',self.get(self.view))
@@ -64,6 +105,8 @@ function hx_api($method,$path,$params=[]){
 
     @unittest.skipUnless(os.environ.get('CHROMIUM'),'Chromium not configured')
     def test_guide_and_disable(self):
+        marker='events-'+'b'*48+'.txt'
+        self.php("require 'app.php';require_once 'relay.php';relay_db(true)->exec(\"UPDATE state SET marker='"+marker+"'\");")
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
             browser=pw.chromium.launch(executable_path=os.environ['CHROMIUM'],args=['--no-sandbox'])
@@ -91,9 +134,16 @@ function hx_api($method,$path,$params=[]){
                     self.assertFalse(progress.is_checked())
                     progress.press('Space')
                     self.assertTrue(progress.is_checked())
-                    page.locator('#module-bot #ai-copy').click()
+                    page.locator('#module-relay #ai-copy').click()
                     self.assertEqual(page.evaluate('window.copied'),page.locator('#ai-brief').input_value())
-                    self.assertIn('api/v1/registrations.php?route=relay',page.evaluate('window.copied'))
+                    self.assertIn('https://site.invalid/'+marker,page.evaluate('window.copied'))
+                    page.locator('#ai-copy-url').click()
+                    self.assertEqual(page.evaluate('window.copied'),'https://site.invalid/'+marker)
+                    answers.append(False)
+                    page.locator('[value=relay_rotate]').click()
+                    self.assertFalse(answers)
+                    self.assertFalse(page.evaluate('window.allowed'))
+                    self.assertTrue(page.locator('#module-relay').evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
                     panel.locator('.hx-copy').click()
                     self.assertEqual(page.evaluate('window.copied'),panel.locator('.hx-command').input_value())
                     for key in ('message','variable'):
