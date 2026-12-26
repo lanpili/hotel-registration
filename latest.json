@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "4.0.2",
+    "version": "4.0.3",
     "min_php": "8.1.34",
-    "size": 187493,
-    "sha256": "940818eaad0633a6b13d1f2ae5594cec210aec527cf08c50022e026f1db3fa0a",
+    "size": 187677,
+    "sha256": "028575de2e49cba2879eec0bd849e999d19fa043fdc4c06b04f3fa61e9a9ec57",
     "notes": {
-        "zh": "机器人密钥统一管理登记查询和通知，不再需要重复开启只读 API。修复缺少 Sodium 的服务器无法生成机器人密钥的问题，使用 OpenSSL AES-256-GCM 加密保存。页面标题自动显示主版本。",
-        "ja": "ボットキーで照会と通知を一括管理。Sodium 未導入環境で OpenSSL によるボットキー発行に対応。ヘッダーのバージョン表記を修正。",
-        "en": "Manage read access and notifications on the bot key without a second read switch. Support encrypted bot key storage via OpenSSL on hosts without Sodium. Show the current major version in the header."
+        "zh": "消息中转改用支持认证头转发的 API 入口。保留旧地址。请更新接收客户端并重新复制接入说明，无需重发密钥。",
+        "ja": "認証ヘッダー転送対応の通知 API を追加。旧 URL も維持。受信クライアントを更新し、接続手順を再コピーしてください。キー再発行は不要です。",
+        "en": "Use the forwarded authorization path for relay pickup. Update the client and copy setup instructions again. Legacy endpoint retained; no key rotation needed."
     }
 }
