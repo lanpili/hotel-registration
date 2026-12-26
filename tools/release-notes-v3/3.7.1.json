@@ -1,0 +1,5 @@
+{
+  "zh":"修复 Hostex 查询日期跨度过大导致已有订单无法补齐的问题。分段核对，新增立即同步、同步计数和错误提示，首次配置自动建议公开根网址。登记库仍为结构 4。升级前请备份；已启用的对接可写入真实订单的专属链接，请先核对映射并保留原消息模板。",
+  "ja":"Hostex の検索期間を分割し、既存予約の同期エラーを修正。手動同期、処理件数とエラー表示、公開 URL の初期入力を追加。DB 構造は 4 のままです。更新前にバックアップを作成してください。有効な連携は実際の予約にリンクを書き込むため、施設の対応を確認し、検証までは従来のメッセージを維持してください。",
+  "en":"Split Hostex searches into shorter date ranges for existing reservations. Added manual sync, counts, error details and a suggested public base URL. Registration schema stays at 4. Back up first. Enabled integrations can write links to real stays; check mappings and keep existing message templates until verified."
+}

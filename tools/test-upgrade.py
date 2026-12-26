@@ -12,7 +12,8 @@ import zipfile
 BASES = [('3.1.8','5182f29560678fa745de84c8f046f90f933d8a80','2'),
          ('3.5.0','34cc4d43058b7d822089367d6a2845b2fd24d93f','3'),
          ('3.5.1','eca41dc9e5969695e61ece8879cffc958c7c02a1','3'),
-         ('3.6.0','8ed8a1eaca2b43f458f1f010313afb4ca2b612f6','4')]
+         ('3.6.0','8ed8a1eaca2b43f458f1f010313afb4ca2b612f6','4'),
+         ('3.7.0','dd1d59188ba5226b5fd8a374e47f43cb59d2202b','4')]
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1]).resolve()
 feed = json.loads((OUT / 'latest.json').read_text())

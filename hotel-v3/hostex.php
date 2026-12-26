@@ -90,7 +90,9 @@ function hx_request(string $token,string $method,string $path,array $params=[]):
     $status=curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
     if (!is_string($body) || $status!==200) throw new RuntimeException('hostex_http_'.$status);
     $result=json_decode($body,true,64,JSON_BIGINT_AS_STRING);
-    if (($result['error_code']??null)!==200 || !is_array($result['data']??[])) throw new RuntimeException('hostex_response');
+    $code=$result['error_code']??null;
+    if (is_int($code) && $code!==200) throw new RuntimeException('hostex_http_'.$code);
+    if ($code!==200 || !is_array($result['data']??[])) throw new RuntimeException('hostex_response');
     return $result['data']??[];
 }
 

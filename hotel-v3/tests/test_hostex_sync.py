@@ -22,6 +22,13 @@ class Sync(test_guest.Site):
             file_put_contents('calls',json_encode([$method,$path,$params])."\\n",FILE_APPEND);
             $data=json_decode(file_get_contents('remote'),true);
             if(file_exists('offline'))throw new Exception('private error');
+            if(isset($params['start_check_out_date']) && file_exists('pages')) {
+                $offset=$params['offset'];
+                if($offset===100 && file_exists('throttle'))throw new RuntimeException('hostex_http_429');
+                if($offset<(int)file_get_contents('pages'))return ['reservations'=>array_fill(0,100,$data[0])];
+                unlink('pages');
+                return ['reservations'=>[$data[1]]];
+            }
             if($path==='reservations') {
                 $data[1]['custom_fields']=file_exists('field')?json_decode(file_get_contents('field'),true)['custom_fields']:null;
                 if(file_exists('lag'))$data[1]['custom_fields']=null;
@@ -181,3 +188,90 @@ class Sync(test_guest.Site):
         (self.root/'lag').touch()
         self.assertEqual(self.hook('feedback',event='reservation_updated'),200)
         self.assertEqual((self.root/'calls').read_text().count('PATCH'),1)
+
+    def pages(self):
+        return [args for _, _, args in map(json.loads, (self.root/'calls').read_text().splitlines())
+                if 'start_check_out_date' in args]
+
+    def test_window_coverage(self):
+        from datetime import date, timedelta, timezone, datetime
+        today = datetime.now(timezone(timedelta(hours=9))).date()
+        status = self.worker()
+        start = today - timedelta(days=7)
+        for page in self.pages():
+            self.assertEqual(page['start_check_out_date'], start.isoformat())
+            end = date.fromisoformat(page['end_check_out_date'])
+            self.assertTrue(start <= end <= start + timedelta(days=27))
+            start = end + timedelta(days=1)
+        self.assertEqual(end, date(today.year+1, today.month, 1)+timedelta(days=today.day-1))
+        self.assertIs(status['scanning'], False)
+        self.assertEqual(status['succeeded'], 1)
+        self.assertEqual(status['last_error'], '')
+
+    def manual(self):
+        return json.loads(subprocess.check_output(['php','-r',
+            "define('REG_API',true);require 'app.php';require 'integration.php';"
+            "require 'hostex.php';require 'hostex_sync.php';hx_manual_sync();echo json_encode(hx_health());"],
+            cwd=self.root,text=True))
+
+    def test_upgrade_pagination_and_resume(self):
+        q = self.queue()
+        q.executescript("""create table scan(id integer primary key, offset integer default 0,
+            due integer default 0, failures integer default 0,last_scan integer default 0,
+            last_success integer default 0);
+            insert into scan values(1,400,0,0,123,456);""")
+        (self.root/'pages').write_text('1800')
+        (self.root/'throttle').touch()
+        status = self.worker()
+        self.assertEqual([p['offset'] for p in self.pages()], [0,100])
+        self.assertEqual(status['last_error'], 'hostex_http_429')
+        self.assertEqual((status['last_scan'],status['last_success']), (123,456))
+        self.assertIs(status['scanning'], True)
+        self.assertEqual(self.worker()['scan_failures'], 1)
+        self.assertEqual(len(self.pages()), 2)
+        (self.root/'throttle').unlink()
+        self.assertTrue(self.manual()['scanning'])
+        self.assertEqual(self.pages()[1], self.pages()[2])
+        self.assertEqual(self.worker()['succeeded'], 1)
+        self.assertEqual([p['offset'] for p in self.pages()[2:20]], list(range(100,1900,100)))
+        self.assertFalse(self.worker()['scanning'])
+        self.assertEqual(self.manual()['last_error'], '')
+        self.assertEqual((self.root/'calls').read_text().count('PATCH'),1)
+
+    def test_manual_retries_failed(self):
+        (self.root/'offline').touch()
+        self.assertEqual(self.hook(),200)
+        q = self.queue()
+        q.executescript("update jobs set attempts=5,due=0; update scan set due=9999999999;")
+        status = self.worker()
+        self.assertEqual(status['failed'], 1)
+        self.assertEqual(status['last_error'], 'hostex_job')
+        (self.root/'offline').unlink()
+        status = self.manual()
+        self.assertEqual((status['failed'],status['succeeded'],status['last_error']), (0,1,''))
+        self.assertGreater(status['last_scan'],0)
+
+    def test_manual_reports_busy(self):
+        with (self.root/'private/hostex.lock').open('w') as f:
+            fcntl.flock(f,fcntl.LOCK_EX)
+            result = subprocess.check_output(['php','-r',
+                "define('REG_API',true);require 'app.php';require 'integration.php';"
+                "require 'hostex.php';require 'hostex_sync.php';"
+                "try { hx_manual_sync(); } catch(Throwable $e) { echo $e->getMessage(); }"],
+                cwd=self.root,text=True)
+            self.assertEqual(result, 'hostex_busy')
+
+    def test_manual_preserves_backoff_and_scope(self):
+        (self.root/'stale').touch()
+        self.assertEqual(self.hook(),200)
+        q = self.queue()
+        before = q.execute('select stay,generation,attempts,due from jobs').fetchall()
+        status = self.manual()
+        self.assertEqual(status['last_error'], 'hostex_verify')
+        self.assertEqual(before,q.execute('select stay,generation,attempts,due from jobs').fetchall())
+        self.assertEqual(status['pending'],1)
+        (self.root/'stale').unlink()
+        self.save(number_of_guests=5)
+        q.executescript('update jobs set due=0;')
+        self.assertEqual(self.worker()['succeeded'],1)
+        self.assertEqual(self.db.execute('select guest_count from invitations').fetchall(),[(5,)])

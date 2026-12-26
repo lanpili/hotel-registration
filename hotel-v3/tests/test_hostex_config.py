@@ -11,7 +11,7 @@ def run_php(script):
     with tempfile.TemporaryDirectory() as private:
         subprocess.run(['php', '-d', 'disable_functions=curl_exec,gethostbynamel,curl_getinfo,curl_setopt_array', '-r', r'''
         function curl_setopt_array($ch,$options){$GLOBALS['options']=$options;return true;}
-        function curl_getinfo($ch,$key){return $key===CURLINFO_EFFECTIVE_URL?$GLOBALS['options'][CURLOPT_URL]:200;}
+        function curl_getinfo($ch,$key){return $key===CURLINFO_EFFECTIVE_URL?$GLOBALS['options'][CURLOPT_URL]:($GLOBALS['status']??200);}
         $_SERVER['HTTPS']='on';
         function check($ok){if(!$ok)throw new Exception('check failed');}
         function rejects($fn){try{$fn();}catch(RuntimeException $e){return;}throw new Exception('expected rejection');}
@@ -66,6 +66,58 @@ def test_admin():
     ''')
 
 
+def test_prefill():
+    run_php(r'''
+    function panel(){ob_start();hostex_panel();return ob_get_clean();}
+    $_SERVER = ['HTTPS'=>'on','SERVER_NAME'=>'good.example','HTTP_HOST'=>'good.example:443','SCRIPT_NAME'=>'/sub/admin.php','HTTP_X_FORWARDED_HOST'=>'fake.example'];
+    check(str_contains(panel(),'value="https://good.example/sub/" required') && !hx_config()['base_url']);
+    $_SERVER['SCRIPT_NAME']='/admin.php';check(str_contains(panel(),'value="https://good.example/"'));
+    $_SERVER['HTTPS']='off';check(str_contains(panel(),'value="" required'));
+    $_SERVER['HTTPS']='on';$_SERVER['HTTP_HOST']='fake.example';check(str_contains(panel(),'value="" required'));
+    $_SERVER['HTTP_HOST']=$_SERVER['SERVER_NAME']='bad.example';check(str_contains(panel(),'value="" required'));
+    $c=hx_config();$c['base_url']='https://saved.example/';hx_store($c);
+    check(str_contains(panel(),'value="https://saved.example/"'));
+    ''')
+
+
+def test_api_status():
+    run_php(r'''
+    function curl_exec($ch){return json_encode(['error_code'=>$GLOBALS['code'],'message'=>'private']);}
+    foreach([[200,400,'hostex_http_400'],[403,400,'hostex_http_403'],[200,'private','hostex_response'],[200,429,'hostex_http_429']] as [$status,$code,$expected]){
+        try{hx_request('mock','GET','properties');throw new Exception('expected failure');}
+        catch(RuntimeException $e){check($e->getMessage()===$expected);}
+    }
+    ''')
+
+
+def test_manual_sync():
+    run_php(r'''
+    function panel(){ob_start();hostex_panel();return ob_get_clean();}
+    function hx_manual_sync(){global $runs,$error;$runs++;if($error)throw new RuntimeException($error);}
+    function hx_health(){return ['pending'=>3,'failed'=>2,'scan_failures'=>1,'last_scan'=>1,'last_webhook'=>2,'last_success'=>3,'succeeded'=>17,'scanning'=>true,'last_error'=>$GLOBALS['reason']];}
+    $runs=0;$error='';$reason='hostex_http_401';
+    check(!str_contains(panel(),'hostex_sync_now'));rejects(fn()=>hostex_admin('hostex_sync_now'));check(!$runs);
+    $c=hx_config();$c['enabled']=true;hx_store($c);
+    foreach(['zh'=>'立即同步','ja'=>'今すぐ同期','en'=>'Sync now'] as $lang=>$label){
+        $html=panel();check(str_contains($html,$label)&&str_contains($html,'401')&&str_contains($html,'17'));
+        check(preg_match('~<form [^>]*><input name="csrf">\s*<button [^>]*value="hostex_sync_now"~',$html));
+    }
+    $lock=fopen(hx_dir(true).'/admin.lock','c');flock($lock,LOCK_EX);
+    hostex_admin('hostex_sync_now');check($runs===1);fclose($lock);
+    $reason='private details';$error='hostex_http_400';rejects(fn()=>hostex_admin('hostex_sync_now'));
+    $html=panel();check(str_contains($html,'400')&&!str_contains($html,'private details'));
+    check(!str_contains(panel(),'400'));
+    $reason='hostex_http_503';check(str_contains(panel(),'Hostex service'));
+    $reason='hostex_request';check(!str_contains(panel(),'401'));
+    foreach(['missing'=>'reservation not found','verify'=>'write verification','job'=>'guest count','scan'=>'scan failed','api'=>'API request'] as $key=>$text){
+        $reason='hostex_'.$key;check(str_contains(panel(),$text));
+    }
+    ''')
+
+
 if __name__ == '__main__':
+    test_manual_sync()
+    test_api_status()
+    test_prefill()
     test_private_config()
     test_admin()

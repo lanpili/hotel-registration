@@ -1,4 +1,6 @@
-# 登记对接 v3.7.0
+# 登记对接 v3.7.1
+
+Hostex 首次配置会建议填写当前 HTTPS 安装目录，已保存的网址优先。启用前请核对公网域名及房源映射。订单核对按退房日期分段，每段最多 28 天。启用后的「立即同步」会处理真实订单，并可能写入或更新 Hostex 的 registration_link 字段，不是只读测试。请先备份，保留原消息模板，核实两边订单和链接后再切换。
 
 ## 内置 Hostex 与虚拟登记（可选）
 
@@ -107,6 +109,6 @@ PHP CLI 在 PATH，Python 3.11+ 安装 cryptography 和 requests 后从仓库根
     php hotel-v3/tests/targets.php
     python hotel-v3/tests/run.py
     php tools/build-release-v3.php
-    python tools/test-upgrade.py release/v3/online-v3-3.7.0
+    python tools/test-upgrade.py release/v3/online-v3-3.7.1
 
 run.py 使用临时 SQLite 和 PHP CLI 模拟请求，临时副本替换 DNS 固定地址连接本地 TLS 接收器，提前到期模拟补发。正式服务器路由、实际 CRON 和 Hermes 需另验。后续版本构建后只将 online-v3-X.Y.Z 下的 ZIP 和 latest.json 一次提交到 GitHub updates 分支。main 保存源代码。发布不会自动安装。
