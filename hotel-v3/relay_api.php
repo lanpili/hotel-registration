@@ -18,7 +18,15 @@ require_once __DIR__.'/runtime_guard.php';
 require_once __DIR__.'/relay.php';
 $q=relay_db();
 $hash=hash('sha256',$matches[1]);
-if (!$q || !hash_equals((string)$q->querySingle('SELECT token FROM state WHERE marker IS NOT NULL'),$hash)) relay_reply(401);
+$authorized=static function()use($q,$hash,$matches):bool {
+    $state=$q->querySingle('SELECT token FROM state WHERE marker IS NOT NULL',true);
+    if(!$state)return false;
+    if(hash_equals((string)$state['token'],$hash))return true;
+    if(!is_file(__DIR__.'/bot_key.php'))return false;
+    require_once __DIR__.'/bot_key.php';
+    return bot_allowed($matches[1],'relay');
+};
+if (!$q || !$authorized()) relay_reply(401);
 if ($method==='POST') {
     if (strtolower(trim(explode(';',$_SERVER['CONTENT_TYPE']??'')[0]))!=='application/json') relay_reply(415);
     $raw=file_get_contents('php://input',false,null,0,4097);
@@ -29,7 +37,7 @@ if ($method==='POST') {
 }
 // Serialize with revocation and restrict acknowledgements to the delivered prefix.
 $q->exec('BEGIN IMMEDIATE');
-if (!hash_equals((string)$q->querySingle('SELECT token FROM state WHERE marker IS NOT NULL'),$hash)) {
+if (!$authorized()) {
     $q->exec('ROLLBACK');
     relay_reply(401);
 }

@@ -42,6 +42,17 @@ class Progress(test_guest.Site):
         self.queue().executescript('UPDATE scan SET due=0;')
         return self.worker()
 
+    def test_channel_replaces_count(self):
+        self.worker()
+        self.book(2)
+        for count,status in ((3,'partial'),(2,'complete'),(3,'partial')):
+            self.remote.write_text(json.dumps(dict(self.order(),number_of_guests=count)))
+            self.scan()
+            fields=self.order()['custom_fields']
+            self.assertEqual(fields['registration_progress'],f'2/{count}')
+            self.assertEqual(fields['registration_status'],status)
+            self.assertEqual(self.db.execute('SELECT guest_count FROM bookings').fetchone()[0],2)
+
     def test_progress(self):
         self.worker()
         fields = self.order()['custom_fields']

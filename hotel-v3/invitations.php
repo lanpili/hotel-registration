@@ -40,14 +40,10 @@ function invitation_watch_changes(SQLite3 $db): void {
     $db->exec('CREATE TABLE IF NOT EXISTS hostex_dirty(invitation_id INTEGER PRIMARY KEY,generation INTEGER NOT NULL)');
     // This connection-local signal rolls back alongside the durable outbox.
     $db->exec('CREATE TEMP TABLE hx_changed(id INTEGER PRIMARY KEY)');
-    $invalidate='';
-    if (is_file(__DIR__.'/attendance.php') && $db->querySingle("SELECT 1 FROM sqlite_master WHERE name='attendance_log'")) {
-        require_once __DIR__.'/attendance.php';
-        attendance_watch($db);
-        $invalidate="INSERT INTO attendance_log(invitation_id,hotel_id,stay_code,action,actor,reason,expected,occurred_at)
-            SELECT id,hotel_id,order_id,'invalidate','system','registration',guest_count,strftime('%s','now')
-            FROM invitations WHERE id=ROW_ID AND source='hostex';";
-    }
+    // The current sync job already owns writeback. Only notify the bot after commit.
+    $db->exec("CREATE TEMP TRIGGER hx_party_changed AFTER UPDATE OF guest_count ON main.invitations
+        WHEN NEW.source='hostex' AND NEW.status='active' AND OLD.guest_count IS NOT NEW.guest_count
+        BEGIN INSERT OR IGNORE INTO hx_changed VALUES(NEW.id); END");
     register_shutdown_function(static function () use ($db) {
         try {
             if (!$db->querySingle('SELECT 1 FROM hx_changed LIMIT 1')) return;
@@ -61,7 +57,6 @@ function invitation_watch_changes(SQLite3 $db): void {
                 else { while (ob_get_level() && @ob_end_flush()) {} flush(); }
             }
             if (is_file(__DIR__.'/relay.php')) {
-                if (is_file(__DIR__.'/attendance.php')) require_once __DIR__.'/attendance.php';
                 require_once __DIR__.'/relay.php';
                 $changes=$db->query('SELECT id FROM hx_changed');
                 while ($row=$changes->fetchArray(SQLITE3_NUM)) {
@@ -81,11 +76,9 @@ function invitation_watch_changes(SQLite3 $db): void {
         ['edited','UPDATE','NEW','OLD.guest_count IS NOT NEW.guest_count OR OLD.deleted_at IS NOT NEW.deleted_at OR OLD.invitation_id IS NOT NEW.invitation_id'],
         ['unlinked','UPDATE','OLD','OLD.invitation_id IS NOT NEW.invitation_id'],
     ] as [$name,$event,$row,$condition]) {
-        $record=str_replace('ROW_ID',"{$row}.invitation_id",$invalidate);
         $db->exec("CREATE TEMP TRIGGER hx_{$name} AFTER {$event} ON main.bookings
             WHEN {$row}.invitation_id IS NOT NULL AND ($condition)
             BEGIN
-                $record
                 INSERT OR IGNORE INTO hx_changed SELECT id FROM invitations
                     WHERE id={$row}.invitation_id AND source='hostex';
                 INSERT INTO hostex_dirty(invitation_id,generation)

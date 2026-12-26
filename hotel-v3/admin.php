@@ -6,9 +6,11 @@ require __DIR__.'/auto_backup.php';
 require_once __DIR__.'/updater.php';
 require_once __DIR__.'/update_feed.php';
 require_once __DIR__.'/integration.php';
+require_once __DIR__.'/key_display.php';
+require_once __DIR__.'/key_controls.php';
+require_once __DIR__.'/bot_key.php';
 function registration_module(string $name):void {
-    if(in_array($name,['hostex','relay','attendance'],true)){
-        require_once __DIR__.'/attendance.php';
+    if(in_array($name,['hostex','relay','bot'],true)){
         require_once __DIR__.'/relay.php';
         require_once __DIR__.'/relay_panel.php';
         require_once __DIR__.'/hostex.php';
@@ -64,7 +66,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             desk_log('login');header('Location: admin.php');exit;
         }else{
             require_admin();
-            if(is_string($action) && preg_match('/^(hostex|sandbox|relay|attendance)_/', $action,$match)){
+            if(is_string($action) && preg_match('/^(hostex|sandbox|relay|bot)_/', $action,$match)){
                 $module=$match[1];
                 $view='integration';
                 if(!in_array($_SERVER['HTTPS']??'',['on','1'],true))throw new RuntimeException('HTTPS required');
@@ -72,8 +74,8 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 try{
                     switch ($module) {
                         case 'hostex': hostex_admin($action); break;
+                        case 'bot': bot_admin($action); break;
                         case 'relay': relay_admin($action); break;
-                        case 'attendance': attendance_admin($action); break;
                         case 'sandbox': sandbox_admin($action); break;
                     }
                 }catch(Throwable $failure){
@@ -147,10 +149,28 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     put_setting('integration_api',isset($_POST['api_enabled'])?'1':'0');
                 $view='integration';$message=t('设置已保存。');
             }elseif($action==='integration_token'){
-                $ids=array_values(array_unique(array_map('intval',$_POST['hotel_ids']??[])));$known=array_map('intval',array_column(hotels(),'id'));$ids=array_values(array_intersect($ids,$known));if(!$ids||empty($_POST['read_names']))throw new RuntimeException(t('请选择酒店。'));
-                $plain=rtrim(strtr(base64_encode(random_bytes(36)),'+/','-_'),'=');query('INSERT INTO integration_tokens(read_names,token_hash,hotel_ids,created_at) VALUES(1,:hash,:hotels,:created)',['hash'=>hash('sha256',$plain),'hotels'=>json_encode($ids),'created'=>date('c')]);$newToken=$plain;$view='integration';
+                $view='integration';
+                $ids=array_values(array_unique(array_map('intval',$_POST['hotel_ids']??[])));
+                $db->exec('BEGIN IMMEDIATE');
+                try{
+                    if(bot_hash()!=='')throw new RuntimeException(desk_text('机器人密钥已启用。','ボットキーは発行済みです。','A bot key is already active.'));
+                    if(!$ids||array_diff($ids,array_column(hotels(),'id'))||empty($_POST['read_names']))throw new RuntimeException(t('请选择酒店。'));
+                    if(array_intersect_key(desk_read_key_hotels(),array_flip($ids)))throw new RuntimeException(desk_text(
+                        '所选酒店已有有效密钥。请先撤销旧密钥。','選択した施設には有効なキーがあります。先に失効させてください。','A selected hotel already has an active key. Revoke it first.'));
+                    $plain=rtrim(strtr(base64_encode(random_bytes(36)),'+/','-_'),'=');
+                    query('INSERT INTO integration_tokens(read_names,token_hash,hotel_ids,created_at) VALUES(1,:hash,:hotels,:created)',
+                        ['hash'=>hash('sha256',$plain),'hotels'=>json_encode($ids),'created'=>date('c')]);
+                    $id=(int)$db->lastInsertRowID();
+                    // Hash-only operation remains possible without an external secret directory.
+                    try{key_save('read',$id,$plain);}catch(Throwable){/* No recoverable copy. */}
+                    $db->exec('COMMIT');
+                }catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}
+                $newToken=$plain;
             }elseif($action==='integration_revoke'){
-                query('UPDATE integration_tokens SET revoked_at=:now WHERE id=:id AND revoked_at IS NULL',['now'=>date('c'),'id'=>(int)($_POST['token_id']??0)]);$view='integration';
+                $id=(int)($_POST['token_id']??0);
+                query('UPDATE integration_tokens SET revoked_at=:now WHERE id=:id AND revoked_at IS NULL',['now'=>date('c'),'id'=>$id]);
+                if($db->changes()===1)desk_forget_read_key($id);
+                $view='integration';
             }elseif($action==='integration_delete_token'){
                 $view='integration';
                 $id=filter_var($_POST['token_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -158,11 +178,12 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 $db->exec('BEGIN IMMEDIATE');
                 try{
                     query('DELETE FROM integration_tokens WHERE id=:id AND revoked_at IS NOT NULL',['id'=>$id]);
-                    if($db->changes()!==1)throw new RuntimeException($lang==='ja'?'取り消し済みの Token のみ削除できます。':'只能删除已撤销的 Token。');
+                    if($db->changes()!==1)throw new RuntimeException(desk_text('只能删除已撤销的 Token。','取り消し済みの Token のみ削除できます。','Only revoked tokens can be deleted.'));
                     query('DELETE FROM integration_rate WHERE bucket=:bucket',['bucket'=>(string)$id]);
                     $db->exec('COMMIT');
                 }catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}
-                $message=$lang==='ja'?'Token を削除しました。':'Token 已删除。';
+                desk_forget_read_key($id);
+                $message=desk_text('Token 已删除。','Token を削除しました。','Token deleted.');
             }elseif($action==='backup_settings'){
                 $schedule=input($_POST,'schedule',10);$retention=input($_POST,'retention',2);
                 if(!in_array($schedule,['off','daily','weekly','monthly'],true)||!ctype_digit($retention)||(int)$retention<1||(int)$retention>60)throw new RuntimeException(t('输入内容过长或格式错误。'));
@@ -368,27 +389,39 @@ if(!$authorized): ?>
 <?php if(in_array($_SERVER['HTTPS']??'',['on','1'],true)): ?>
 <div id="module-sandbox"><?php registration_module('sandbox'); sandbox_panel(); ?></div>
 <div id="module-hostex"><?php registration_module('hostex'); hostex_panel(); ?></div>
+<div id="module-bot"><?php bot_panel(); ?></div>
 <div id="module-relay"><?php relay_panel(); ?></div>
-<div id="module-attendance"><?php attendance_panel(); ?></div>
 <?php else: ?><p class="help"><?= e(desk_text('请通过 HTTPS 使用模拟登记和 Hostex 对接。','テスト登録と Hostex 連携には HTTPS が必要です。','Use HTTPS for test registrations and Hostex.')) ?></p><?php endif; ?>
 <section class="card integration setup-guide" id="api-guide">
-<h2><?= e(desk_text('只读 API','読み取り専用 API','Read-only API')) ?></h2>
-<p class="help"><?= e(desk_text('新安装默认关闭。通过 HTTPS 启用并保存后，仅为需要查询的酒店生成 Token。请安全保存，Token 只显示一次。','初期設定は無効です。HTTPS で有効にして保存し、対象施設だけを選択して Token を発行してください。一度だけ表示されるので安全に保管してください。','Disabled by default. Enable and save over HTTPS, then issue a token only for the hotels you need. Store it securely; it is shown only once.')) ?></p>
+<h2><?= e(desk_text('登记直查 · 只读 API','登録の直接照会 · 読み取り専用 API','Direct registration lookup · Read-only API')) ?></h2>
+<p><?= e(desk_text(
+    'v4：一个全局机器人密钥覆盖现有和未来的所有酒店。旧只读密钥仅限原授权酒店。通过 HTTPS 直查登记和全部入住人姓名，不返回护照、地址或联系方式。中转传递通知和进度；人数以 Hostex 最新订单为准，直查接口不能写入。',
+    'v4：共通のボットキー一つで今後追加する施設を含む全施設が対象になります。従来の読み取りキーは指定施設のみです。HTTPS で登録と全宿泊者の氏名を照会できますが、旅券・住所・連絡先は含みません。中継は通知と進捗用です。人数は最新の Hostex 予約に従います。',
+    'In v4, one global bot key covers all current and future hotels. Legacy read keys remain limited to their assigned hotels. Direct HTTPS queries return registrations and all guest names, not passports, addresses or contact details. Relay delivers notifications and progress. Hostex supplies the latest guest count; direct queries cannot write records.')) ?></p>
+<p class="help"><?= e(desk_text('启用并保存下方的只读 API，并为机器人密钥勾选登记查询权限。中转权限需单独勾选。','下の読み取り専用 API を有効にして保存し、ボットキーに登録照会を許可してください。中継は別の権限です。','Enable and save the read-only API below and grant the bot key read access. Relay access is a separate permission.')) ?></p>
 <details><summary><?= e(desk_text('查询登记记录','登録情報の照会','Query registrations')) ?></summary>
-<p><?= e(desk_text('请替换安装路径和登记编号，通过 HTTPS 请求，在请求头中传入 Token。核对酒店、日期及所有分页。撤销旧 Token 前先验证新 Token。','設置先のパスと登録番号を置き換え、HTTPS のリクエストヘッダーに Token を指定します。施設、日付、全ページを確認し、新しい Token を検証してから古いものを失効させてください。','Replace the installation path and registration ID. Send the token in the request header over HTTPS. Check the hotel, dates and all pages. Verify a replacement token before revoking the old one.')) ?></p>
-<pre><code>GET /arashi/api/v1/registrations?registration_id=demo-001
+<p><?= e(desk_text('替换路径和示例值。按登记编号或酒店和日期查询。密钥仅放在请求头中。','パスと例の値を置き換え、登録番号または施設と日付で検索します。キーはヘッダーにのみ指定します。','Replace the path and example values. Query by registration ID or hotel and date. Send the key only in the request header.')) ?></p>
+<pre><code>GET /arashi/api/v1/registrations.php?registration_id=demo-001
+GET /arashi/api/v1/registrations.php?hotel_id=1&amp;check_in=2027-01-10&amp;check_out=2027-01-12&amp;page=1
 Authorization: Bearer &lt;API_TOKEN&gt;</code></pre></details>
-<?php if(isset($newToken)): ?><div class="notice">API Token（<?= e(t('仅显示一次')) ?>）：<code><?= e($newToken) ?></code></div><?php unset($newToken);endif; ?>
+<p><?= e(desk_text(
+    'has_more 为 true 时递增 page。有效登记中 guest_count 是姓名数，declared_guest_count 是该登记申报人数。关联 Hostex 时核对 invitation.source 和 invitation.order_id（stay_code）。',
+    'has_more が true なら page を進めます。有効な登録では guest_count は氏名数、declared_guest_count はその登録の申告人数です。Hostex 連携時は invitation.source と invitation.order_id（stay_code）を照合します。',
+    'Increment page while has_more is true. For active records, guest_count counts names; declared_guest_count is the number declared on that registration. For Hostex, match invitation.source and invitation.order_id (stay_code).')) ?></p>
+<pre><code>{"data":[{"status":"active","hotel_id":1,"check_in":"2027-01-10","check_out":"2027-01-12",
+ "guest_names":["Example Mei"],"guest_count":1,"declared_guest_count":1,
+ "invitation":{"source":"hostex","order_id":"STAY-001"}}],"has_more":false}</code></pre>
+<?php if(isset($newToken)): ?><div class="notice">API Token: <?php key_once($newToken); ?></div><?php unset($newToken);endif; ?>
 <form class="integration-stack" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_settings"><label class="integration-option"><input type="checkbox" name="api_enabled" <?= integration_enabled('api')?'checked':'' ?>> <?= e(t('启用只读 API')) ?></label><button><?= e(t('保存')) ?></button></form>
 </section>
-<section class="card integration"><h3><?= e(t('创建 API Token')) ?></h3><form class="integration-stack" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_token"><label class="integration-option"><input required type="checkbox" name="read_names"><?= e(desk_text('允许读取全部入住人姓名','全宿泊者の氏名の読み取りを許可','Allow reading all guest names')) ?></label><?php foreach(hotels() as $hotel): ?><label class="integration-option"><input type="checkbox" name="hotel_ids[]" value="<?= (int)$hotel['id'] ?>"> <?= e($hotel['name']) ?>（ID <?= (int)$hotel['id'] ?>）</label><?php endforeach; ?><button><?= e(t('生成 Token')) ?></button></form>
-<h3><?= e(t('Token')) ?></h3>
+<section class="card integration"><h3><?= e(desk_text('旧版只读密钥','従来の読み取り専用キー','Legacy read-only keys')) ?></h3>
 <?php foreach(rows('SELECT id,hotel_ids,revoked_at FROM integration_tokens ORDER BY id DESC') as $token):
     $revoked=$token['revoked_at']!==null;
     $confirm=desk_text('确定永久删除这条已撤销的 Token 记录吗？','この取り消し済みの Token を完全に削除しますか？','Permanently delete this revoked token record?');
 ?>
 <div class="integration-row">
     <span>#<?= (int)$token['id'] ?> <?= e(desk_text('酒店','ホテル','Hotels')) ?> <?= e($token['hotel_ids']) ?> <?= e(t($revoked?'已撤销':'有效')) ?></span>
+    <?php if(!$revoked)key_controls('read',(int)$token['id']); ?>
     <form class="inline" method="post" <?php if($revoked): ?>data-confirm="<?= e($confirm) ?>"<?php endif; ?>>
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="<?= $revoked?'integration_delete_token':'integration_revoke' ?>">

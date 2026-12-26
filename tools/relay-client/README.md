@@ -13,7 +13,7 @@ touch ~/.hotel-relay/config.json
 chmod 600 ~/.hotel-relay/config.json
 ```
 
-Use a private editor to put these three fields in `config.json`. Replace all examples using the relay settings. Use the final HTTPS endpoint, the opaque static **filename** beside it, and a dedicated relay token, never a Hostex or webhook secret. Don't pass credentials on the command line or paste them into an AI prompt. Restart after rotation; update the marker filename too if changed.
+Use a private editor to put these three fields in `config.json`. Replace all examples using the relay settings. Use the final HTTPS endpoint, the opaque static **filename** beside it, and a bot key with relay permission (grant only necessary permissions), never a Hostex or webhook secret. Don't pass credentials on the command line or paste them into an AI prompt. Restart after rotation; update the marker filename too if changed.
 
 ```json
 {

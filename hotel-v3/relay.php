@@ -142,5 +142,5 @@ function relay_registration(int $invitationId): void {
     if (!$row || !preg_match('/^[A-Za-z0-9_:-][A-Za-z0-9_.:-]{0,127}$/D',$row['order_id'])) return;
     relay_enqueue(['type'=>'registration_changed','invitation_id'=>$invitationId,'hotel_id'=>(int)$row['hotel_id'],
         'stay_code'=>$row['order_id'],'registered'=>invitation_progress($invitationId),'expected'=>(int)$row['guest_count'],
-        'confirmed'=>function_exists('attendance_count') ? attendance_count($invitationId) : null]);
+        'confirmed'=>null]);
 }

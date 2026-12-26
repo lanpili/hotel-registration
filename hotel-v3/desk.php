@@ -129,6 +129,17 @@ function desk_audit():void {
     }
     desk_pages('audit','page',$page,$pages);echo '</section>';
 }
+function desk_forget_read_key(int $id):void {
+    // Missing external storage must not prevent revocation of a legacy hash.
+    try{key_forget('read',$id);}catch(Throwable){/* Display also requires an active hash. */}
+}
+function desk_read_key_hotels():array {
+    $used=[];
+    foreach(rows('SELECT hotel_ids FROM integration_tokens WHERE revoked_at IS NULL') as $token){
+        foreach((array)json_decode($token['hotel_ids'],true) as $hotel)$used[(int)$hotel]=true;
+    }
+    return $used;
+}
 function desk_pages(string $view,string $key,int $page,int $pages,array $extra=[]):void {
     echo '<nav class="pagination">';
     foreach([-1=>'上一页',1=>'下一页'] as $delta=>$label){

@@ -17,7 +17,8 @@ BASES = [('3.1.8','5182f29560678fa745de84c8f046f90f933d8a80','2'),
          ('3.7.1','0e37eabb16e6badcbd6f9eaabdd74909ea758ad6','4'),
          ('3.7.2','c07f9a2c0f7b105e9646ee4321df57fd6de45b1f','4'),
          ('3.7.3','d1f1fe62bf153d7ffa929a470f9d94c03c06f1fd','4'),
-         ('3.7.4','a8964bb0ef2dd3ff9afd72458f6ccdd23aedb219','5')]
+         ('3.7.4','a8964bb0ef2dd3ff9afd72458f6ccdd23aedb219','5'),
+         ('4.0.0','9c69d5520fc14cb7708149f798b65e654e086c08','5')]
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1]).resolve()
 feed = json.loads((OUT / 'latest.json').read_text())
@@ -31,7 +32,7 @@ with zipfile.ZipFile(package) as archive:
     assert manifest['version'] == version
     allowed = set(manifest['files'])
     assert {'invitations.php','invitation_api.php','desk.php','orders.php','orders_panel.php','orders_import.php','monthly.php','languages.php','assets/desk.css'} <= allowed
-    modules = {'relay_api.php','attendance_api.php','relay.php','attendance.php','relay_panel.php','hostex.php','hostex_panel.php','hostex_webhook.php','hostex_worker.php',
+    modules = {'key_controls.php','key_display.php','key_reveal.php','bot_key.php','relay_api.php','attendance_api.php','relay.php','attendance.php','relay_panel.php','hostex.php','hostex_panel.php','hostex_webhook.php','hostex_worker.php',
                'hostex_sync.php','hostex_direct.php','sandbox.php','sandbox_panel.php'}
     assert not modules - allowed, modules - allowed
     assert set(archive.namelist()) == {'manifest.json'} | {'payload/'+n for n in allowed}
