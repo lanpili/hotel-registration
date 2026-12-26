@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "3.6.0",
+    "version": "3.7.0",
     "min_php": "8.1.34",
-    "size": 147967,
-    "sha256": "b45072f7db0330f2d3fcf906c74c4ff174fdbad63be33dad031fc0c89a7def97",
+    "size": 166376,
+    "sha256": "0347c99d5f6157582302e76dc590162205c9b3742ac3548b411896e362314b89",
     "notes": {
-        "zh": "新增可选的订单专属短链接 API，沿用网站域名。住客可修改预填日期、分开登记，固定酒店链接继续有效。登记记录和住宿者名簿统一住宿日期。移除月度统计及其 Excel 导出，保留历史日志和每月备份。外部系统需另行配置签发和发送。数据库升级至结构 4，更新前停写并验证完整备份，回退需配套恢复原数据库及附件。",
-        "ja": "任意の予約別登録リンクAPIを追加。施設別の固定URLも引き続き利用できます。日程の修正と分割登録に対応し、一覧と名簿の宿泊日を一本化しました。月次集計とそのExcel出力は廃止し、過去の操作ログと月次バックアップは維持します。リンクの発行・送信には外部連携が必要です。DB構造4へ移行するため、更新前に書き込みを停止し、完全バックアップを検証してください。復元時は旧DBと添付ファイルも必要です。",
-        "en": "Optional API for short reservation links on the existing site. Guests can edit prefilled dates and register in groups. Fixed property links still work. Records and rosters share stay dates. Monthly reports and their Excel exports are retired. Audit history and monthly backups remain available. External issuance and delivery require configuration. Pause writes and verify a full backup before migration to schema 4. Rollback requires the matching database and attachments."
+        "zh": "系统设置 → 外部系统对接新增可选 Hostex 订单链接同步和 24 小时隔离的虚拟登记测试，无需另设服务器。请核对房源映射与权限，建议配置定时任务。备份不含 Hostex 令牌。保留四个主菜单。3.6.0 升级无需迁移数据库，结构仍为 4。更新前请停写并验证完整备份。",
+        "ja": "システム設定の外部連携に、任意の Hostex 予約リンク同期と、24 時間で失効する独立したテスト登録を追加。別サーバーは不要です。施設の対応と権限を確認し、定期実行を設定してください。バックアップに Hostex トークンは含まれません。メニューは従来の 4 項目です。3.6.0 からの更新は DB 構造 4 のままです。更新前に書き込みを止め、完全バックアップを検証してください。",
+        "en": "Integration settings now offer optional Hostex reservation link sync and isolated 24-hour test registrations. No separate server or new tab is needed. Check property mappings and permissions; cron is recommended. Backups exclude the Hostex token. Upgrading from 3.6.0 requires no migration (schema 4). Pause writes and verify a full backup before updating."
     }
 }
