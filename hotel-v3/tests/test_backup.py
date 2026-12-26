@@ -341,7 +341,7 @@ class Backup(unittest.TestCase):
         self.addCleanup(old.close)
         downgrade_to_schema_three(old)
         old.executescript("""
-            DROP INDEX bookings_checkout; DROP INDEX outbox_created;
+            DROP INDEX bookings_checkout; DROP INDEX IF EXISTS outbox_created;
             DROP TABLE admin_audit; ALTER TABLE bookings DROP COLUMN submission_hash;
             UPDATE app_meta SET value='2' WHERE key='schema_version';
             UPDATE settings SET value='Legacy';

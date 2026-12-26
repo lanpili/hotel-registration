@@ -68,7 +68,7 @@ class Site(unittest.TestCase):
             return response.status, json.load(response)
 
     def assert_one(self):
-        for table in ['bookings','guests','files','integration_outbox','integration_changes']:
+        for table in ['bookings','guests','files','integration_changes']:
             self.assertEqual(self.db.execute('SELECT COUNT(*) FROM '+table).fetchone()[0], 1, table)
         self.assertEqual([f.read_bytes() for f in self.root.glob('private/files/*/*.pdf')], [PDF])
 

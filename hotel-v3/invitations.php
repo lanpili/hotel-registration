@@ -38,6 +38,23 @@ function invitation_progress(int $id): int {
 // transaction as the booking; the worker alone decides whether to write back.
 function invitation_watch_changes(SQLite3 $db): void {
     $db->exec('CREATE TABLE IF NOT EXISTS hostex_dirty(invitation_id INTEGER PRIMARY KEY,generation INTEGER NOT NULL)');
+    // This connection-local signal rolls back alongside the durable outbox.
+    $db->exec('CREATE TEMP TABLE hx_changed(id INTEGER PRIMARY KEY)');
+    if (PHP_SAPI!=='cli') {
+        register_shutdown_function(static function () use ($db) {
+            try {
+                if (!$db->querySingle('SELECT 1 FROM hx_changed LIMIT 1')) return;
+                ignore_user_abort(true);
+                if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
+                if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
+                else { while (ob_get_level() && @ob_end_flush()) {} flush(); }
+                require_once __DIR__.'/integration.php';
+                require_once __DIR__.'/hostex.php';
+                require_once __DIR__.'/hostex_sync.php';
+                if (hx_progress_enabled(hx_config())) hx_run(2,false,false,true);
+            } catch (Throwable) { /* CLI retries the durable handoff or job. */ }
+        });
+    }
     foreach ([
         ['added','INSERT','NEW','1'],
         ['removed','DELETE','OLD','1'],
@@ -47,6 +64,8 @@ function invitation_watch_changes(SQLite3 $db): void {
         $db->exec("CREATE TEMP TRIGGER hx_{$name} AFTER {$event} ON main.bookings
             WHEN {$row}.invitation_id IS NOT NULL AND ($condition)
             BEGIN
+                INSERT OR IGNORE INTO hx_changed SELECT id FROM invitations
+                    WHERE id={$row}.invitation_id AND source='hostex';
                 INSERT INTO hostex_dirty(invitation_id,generation)
                 SELECT id,1 FROM invitations WHERE id={$row}.invitation_id AND source='hostex'
                 ON CONFLICT(invitation_id) DO UPDATE SET generation=generation+1;

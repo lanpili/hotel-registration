@@ -36,9 +36,26 @@ nav.toolbar.admin-toolbar{display:flex;align-items:stretch;gap:4px;background:#f
 @media print{nav.toolbar.admin-toolbar,.languages,.quick-links,.queue-alert{display:none!important}}
 #module-hostex{min-width:0;overflow-wrap:anywhere}
 #module-hostex .hx-option{display:flex;align-items:center;gap:12px;min-height:46px;margin:0;cursor:pointer;font-weight:500;line-height:1.5}
-#module-hostex .hx-option input[type=checkbox]{display:block;flex:0 0 20px;width:20px;height:20px;min-width:20px;min-height:20px;margin:0;padding:0;accent-color:#06c}
+#module-hostex .hx-option input[type=checkbox]{appearance:none;display:block;flex:0 0 44px;width:44px;height:26px;min-width:44px;min-height:26px;margin:0;padding:3px;background:#687589;border:none;border-radius:20px;cursor:pointer}
+#module-hostex [role=switch]::before{content:"";display:block;width:20px;height:20px;border-radius:50%;background:white}
+#module-hostex .hx-option input:checked{background:#0764c7}
+#module-hostex [role=switch]:checked::before{transform:translateX(18px)}
+#module-hostex [role=switch]:focus-visible{outline:3px solid #1765bb;outline-offset:3px}
+#module-hostex [role=switch]:disabled{opacity:.5;cursor:not-allowed}
 #module-hostex h4{margin:20px 0 8px}
 #module-hostex .hx-sync{border-top:1px solid #dfe4ed;margin-top:20px;padding-top:18px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 #module-hostex .hx-sync h4,#module-hostex .hx-sync form{margin:0}
 #module-hostex .help{line-height:1.65;margin:12px 0 16px}
 #module-hostex button{min-height:44px;max-width:100%;white-space:normal}
+#module-hostex .hx-panel details{border-top:1px solid #dfe4ed;margin:0;padding:12px 0}
+#module-hostex .hx-panel summary{cursor:pointer;font-weight:600;padding:8px 0}
+#module-hostex .hx-panel form{min-width:0}
+#module-hostex .hx-command{width:100%;font:14px/1.5 monospace;resize:vertical;overflow-wrap:anywhere}
+#module-hostex [role=alert],#module-hostex [data-hx-result]{padding:12px;border-radius:10px;color:#854008;background:#fff5e2}
+#module-hostex [data-hx-result]{background:#edf5ff;color:#134a85}
+#module-hostex [aria-busy=true] button{opacity:.65;cursor:wait;pointer-events:none}
+@media(max-width:540px){
+ #module-hostex .hx-sync form,#module-hostex button{width:100%}
+ #module-hostex button+button{margin-top:10px}
+ #module-hostex .hx-panel ol{padding-left:20px}
+}

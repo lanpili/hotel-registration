@@ -145,6 +145,20 @@ function hx_failure(string $code): array {
     };
 }
 
+// Never use the web SAPI executable as a cron command.
+function hx_cli_path(): string {
+    $version=PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION;
+    $paths=PHP_SAPI==='cli'?[PHP_BINARY]:[];
+    foreach (array_unique([PHP_BINDIR,'/usr/local/bin','/usr/bin']) as $dir) {
+        foreach (['php'.$version,'php'.str_replace('.','',$version),'php'] as $name) $paths[]=$dir.'/'.$name;
+    }
+    foreach ($paths as $path) {
+        if (str_starts_with($path,'/') && @is_file($path) && @is_executable($path)
+            && preg_match('/^php(?:[0-9.]+)?$/D',basename(@realpath($path) ?: $path))) return $path;
+    }
+    return '';
+}
+
 function hostex_panel(): void {
     global $lang;
     $tr=static fn($zh,$ja,$en)=>e(match ($lang) {'ja'=>$ja,'en'=>$en,default=>$zh});
@@ -157,7 +171,7 @@ function hostex_panel(): void {
     $active=hx_active_hotels();
     $locked=$c['direct'] || $c['enabled'] || $c['webhook_id'];
     ?>
-    <section class="card"><h3>Hostex · <?= $c['enabled']?$tr('随机链接同步已启用','ランダムリンク同期が有効','Random link sync enabled'):$tr('已停用','無効','Disabled') ?></h3>
+    <section class="card hx-panel"><h3>Hostex · <?= $c['enabled']?$tr('随机链接同步已启用','ランダムリンク同期が有効','Random link sync enabled'):$tr('已停用','無効','Disabled') ?></h3>
     <?php if(isset($_SESSION['hx_result'])): ?>
     <p role="status" data-hx-result="<?= e($_SESSION['hx_result']) ?>"><?= $_SESSION['hx_result']==='hostex_progress'
         ?$tr('进度设置已保存。','進捗設定を保存しました。','Progress settings saved.')
@@ -166,11 +180,57 @@ function hostex_panel(): void {
     <?php if (isset($_SESSION['hx_error'])): ?>
     <p role="alert"><?= $tr(...$_SESSION['hx_error']) ?></p>
     <?php unset($_SESSION['hx_error']); endif; ?>
+    <?php if ($c['enabled']): ?>
+    <?= $form ?>
+    <h4><?= $tr('登记进度（可选）','登録状況（任意）','Registration progress (optional)') ?></h4>
+    <label class="hx-option"><input type="checkbox" role="switch" name="progress" value="1" <?= $c['progress']?'checked':'' ?>> <?= $tr('回写进度到 Hostex 自定义字段','進捗を Hostex のカスタム項目に書き戻す','Write progress to Hostex custom fields') ?></label>
+    <label class="hx-option"><input type="checkbox" role="switch" name="tags" value="1" <?= $c['tags']?'checked':'' ?>> <?= $tr('同步订单标签（需启用进度回写）','予約タグも同期する（進捗の書き戻しが必要）','Sync reservation tags (requires progress writeback)') ?></label>
+    <p class="help"><?= $tr('标签同步需添加和删除权限。以下名称仅供系统使用：','タグ同期には追加・削除権限が必要です。次の名前はシステム専用です：','Tag sync requires permission to add and remove tags. Reserve these names for this system:') ?> 未登记 · 部分登记 · 登记完成<br>
+    <?= $tr('关闭后不会清除 Hostex 中已有的进度字段值或标签。','無効にしても Hostex の既存の進捗値やタグは削除されません。','Turning these options off leaves existing progress values and tags in Hostex.') ?></p>
+    <button data-busy="<?= $tr('保存中…','保存中…','Saving…') ?>" name="action" value="hostex_progress"><?= $tr('保存设置','設定を保存','Save settings') ?></button></form>
+    <div class="hx-sync">
+    <h4><?= $tr('订单同步','予約の同期','Reservation sync') ?></h4>
+    <?= $form ?><button class="secondary" data-busy="<?= $tr('同步中…','同期中…','Syncing…') ?>" name="action" value="hostex_sync_now"><?= $tr('立即同步','今すぐ同期','Sync now') ?></button></form></div>
+    <p class="help"><?= $tr('按已保存的设置执行一轮同步，可能写入 Hostex。','保存済みの設定で1回同期します。Hostex に書き込む場合があります。','Runs one cycle using saved settings. This may write to Hostex.') ?></p>
+    <?php try {
+        $health=hx_health();
+        $worker=(int)($health['last_worker']??0);
+        $stamp=static fn($time)=>$time?date('Y-m-d H:i:s T',(int)$time):'—'; ?>
+    <p class="help"><?= $tr('CLI 上次运行','CLI 最終実行','Last CLI worker run') ?>: <?= $worker?$stamp($worker):$tr('未知','不明','Unknown') ?><br>
+    <?= $tr('运行时间不代表同步成功。','実行時刻は同期の成功を示すものではありません。','A worker run does not confirm successful sync.') ?></p>
+    <?php if (!$worker || $worker<time()-900): ?>
+    <p role="alert"><?= $tr('最近 15 分钟没有运行记录，请检查 cron。','直近 15 分間に実行記録がありません。cron を確認してください。','No worker run recorded in the last 15 minutes. Check cron.') ?></p>
+    <?php endif; ?>
+    <p class="help"><?= $tr('累计成功任务（非订单数）','成功したタスクの累計（予約数ではありません）','Successful jobs (cumulative, not unique bookings)') ?>: <?= (int)$health['succeeded'] ?> · <?= $tr('待同步','処理待ち','Pending') ?>: <?= (int)$health['pending'] ?> · <?= $tr('失败','失敗','Failed') ?>: <?= (int)$health['failed'] ?> · <?= $tr('核对失败','照合失敗','Scan failures') ?>: <?= (int)$health['scan_failures'] ?></p>
+    <p class="help"><?= $tr('上次全量核对完成','前回の全件照合完了','Last full scan (completed)') ?>: <?= $stamp($health['last_scan']) ?> <?= $health['scanning']?$tr('核对中','照合中','Scanning'):'' ?><br>
+    <?= $tr('上次近期核对完成','前回の直近予約の照合完了','Last near-term scan (completed)') ?>: <?= $stamp($health['last_near']??0) ?><br>
+    <?= $tr('下次近期核对','次回の直近予約の照合','Next near-term scan') ?>: <?= $stamp($health['next_near']??0) ?><br>
+    <?= $tr('下次全量核对','次回の全件照合','Next full scan') ?>: <?= $stamp($health['next_full']??0) ?><br>
+    <?= $tr('下次重试','次回の再試行','Next retry') ?>: <?= $stamp($health['next_retry']??0) ?><br>
+    <?= $tr('以上为计划时间，到期后由定时任务处理。','予定時刻以降に定期処理が実行します。','Scheduled times indicate when work is due, not when the worker will run.') ?><br>
+    <?= $tr('上次任务成功','前回のタスク成功','Last successful job') ?>: <?= $stamp($health['last_success']) ?><br>
+    <?= $tr('上次 Webhook','最終 Webhook','Last webhook') ?>: <?= $stamp($health['last_webhook']) ?></p>
+    <?php if (!empty($health['last_error'])): ?>
+    <p><?= $tr('最近失败原因','直近のエラー','Last error') ?>: <?= $tr(...hx_failure($health['last_error'])) ?></p>
+    <?php endif; } catch(Throwable){ echo '<p>'. $tr('同步状态不可用','同期状態を取得できません','Sync status unavailable').'</p>'; } endif; ?>
+    <?php if (!empty($_SESSION['hx_test_ok'])): unset($_SESSION['hx_test_ok']); ?>
+    <p><?= $tr('只读连接成功。','読み取りテストに成功しました。','Read-only connection succeeded.') ?></p>
+    <?php endif; ?>
+    <details><summary><?= $tr('定时任务 · 每 5 分钟','定期実行 · 5分ごと','Cron · every 5 minutes') ?></summary>
+    <?php $cli=hx_cli_path();
+    $quote=static fn($path)=>"'".str_replace("'", "'\\''", $path)."'";
+    $command=($cli?$quote($cli):'/PATH/TO/php').' '.$quote(__DIR__.'/hostex_worker.php'); ?>
+    <p class="help"><?= $cli?$tr('已找到 PHP 候选路径，请确认是 CLI 版本。','検出した PHP が CLI 版か確認してください。','Confirm the detected PHP path runs the CLI version.'):$tr('未检测到 PHP CLI。请向主机商确认绝对路径并替换 /PATH/TO/php。','PHP CLI が見つかりません。サーバー会社に絶対パスを確認し、/PATH/TO/php を置き換えてください。','PHP CLI not detected. Replace /PATH/TO/php with the absolute path from your host.') ?></p>
+    <label><?= $tr('执行命令','実行コマンド','Command') ?><textarea rows="3" readonly class="hx-command"><?= e($command) ?></textarea></label>
+    <button type="button" class="secondary hx-copy"><?= $tr('复制命令','コマンドをコピー','Copy command') ?></button>
+    <span role="status"></span>
+    <p><?= $tr('时间表单独设置，不要粘贴到命令栏。启用后检查 CLI 运行时间是否更新。','実行日時はコマンドと別に設定します。有効化後、CLI 最終実行の更新を確認してください。','Set the schedule separately from the command. After enabling sync, check that the CLI timestamp advances.') ?> <code>*/5 * * * *</code></p>
+    <p lang="ja">さくらのレンタルサーバ：サーバーコントロールパネル → スクリプト → CRON設定 → スケジュールの追加。「実行コマンド」に上のコマンドだけを貼り付け、「分」に <code>0,5,10,15,20,25,30,35,40,45,50,55</code>、時・日・月・曜日に <code>*</code> を指定して「追加する」を押します。</p>
+    </details>
     <details><summary><?= $tr('设置指南与消息模板','設定ガイドとメッセージテンプレート','Setup and message templates') ?></summary>
     <ol>
     <li><?= $tr('输入令牌和公开 HTTPS 根网址，测试连接后保存并获取房源。','トークンと公開 HTTPS ベース URL を入力し、接続テスト後に保存して物件を取得します。','Enter the token and public HTTPS base URL. Test the connection, then save to fetch properties.') ?></li>
     <li><?= $tr('将房源映射到已启用的酒店，保存映射后启用同步，系统会创建 Webhook。','物件を有効なホテルに割り当てて保存し、同期を有効にすると Webhook が作成されます。','Map properties to active hotels, save mappings and enable sync to create the webhook.') ?></li>
-    <li><?= $tr('在安装目录设置 cron 每分钟运行一次：','インストール先で cron により毎分実行します：','Use cron to run this command in the installation directory every minute:') ?> <code>php hostex_worker.php</code></li>
     <li><?= $tr('复制变量到 Hostex 消息模板。后三项需启用进度回写。发送给客人前先用测试订单验证消息。','変数を Hostex のメッセージテンプレートにコピーします。後ろの3項目は進捗の書き戻しが必要です。送信前にテスト予約で文面を確認してください。','Copy placeholders into a Hostex message template. The last three require progress writeback. Test messages on a trial reservation before sending to guests.') ?></li>
     </ol>
     <label><?= $tr('登记链接','登録リンク','Registration link') ?><input type="text" readonly value="{{cf.registration_link}}"></label>
@@ -179,36 +239,8 @@ function hostex_panel(): void {
     <label><?= $tr('剩余未登记人数','未登録の人数','Guests remaining') ?><input type="text" readonly value="{{cf.registration_remaining}}"></label>
     <p class="help"><?= $tr('本系统不会自动发送提醒。登记完成不代表身份已核实。','このシステムはリマインダーを自動送信しません。登録完了は本人確認の証明ではありません。','This system sends no automatic reminders. Completion is not proof of identity.') ?></p>
     </details>
-    <?php if ($c['enabled']): ?>
-    <?= $form ?>
-    <h4><?= $tr('登记进度（可选）','登録状況（任意）','Registration progress (optional)') ?></h4>
-    <label class="hx-option"><input type="checkbox" name="progress" value="1" <?= $c['progress']?'checked':'' ?>> <?= $tr('回写进度到 Hostex 自定义字段','進捗を Hostex のカスタム項目に書き戻す','Write progress to Hostex custom fields') ?></label>
-    <label class="hx-option"><input type="checkbox" name="tags" value="1" <?= $c['tags']?'checked':'' ?>> <?= $tr('同步订单标签（需启用进度回写）','予約タグも同期する（進捗の書き戻しが必要）','Sync reservation tags (requires progress writeback)') ?></label>
-    <p class="help"><?= $tr('标签同步需添加和删除权限。以下名称仅供系统使用：','タグ同期には追加・削除権限が必要です。次の名前はシステム専用です：','Tag sync requires permission to add and remove tags. Reserve these names for this system:') ?> 未登记 · 部分登记 · 登记完成<br>
-    <?= $tr('关闭后不会清除 Hostex 中已有的进度字段值或标签。','無効にしても Hostex の既存の進捗値やタグは削除されません。','Turning these options off leaves existing progress values and tags in Hostex.') ?></p>
-    <button name="action" value="hostex_progress"><?= $tr('保存进度设置','進捗設定を保存','Save progress settings') ?></button></form>
-    <div class="hx-sync">
-    <h4><?= $tr('订单同步','予約の同期','Reservation sync') ?></h4>
-    <?= $form ?><button name="action" value="hostex_sync_now"><?= $tr('立即同步','今すぐ同期','Sync now') ?></button></form></div>
-    <?php try {
-        $health=hx_health();
-        $worker=(int)($health['last_worker']??0);
-        $stamp=static fn($time)=>$time?date('Y-m-d H:i:s T',(int)$time):'—'; ?>
-    <p class="help"><?= $tr('CLI 上次运行','CLI 最終実行','Last CLI worker run') ?>: <?= $worker?$stamp($worker):$tr('未知','不明','Unknown') ?><br>
-    <?= $tr('运行时间不代表同步成功。','実行時刻は同期の成功を示すものではありません。','A worker run does not confirm successful sync.') ?></p>
-    <?php if (!$worker || $worker<time()-300): ?>
-    <p role="alert"><?= $tr('最近 5 分钟没有运行记录，请检查 cron。','直近 5 分間に実行記録がありません。cron を確認してください。','No worker run recorded in the last 5 minutes. Check cron.') ?></p>
-    <?php endif; ?>
-    <p class="help"><?= $tr('成功','成功','Succeeded') ?>: <?= (int)$health['succeeded'] ?> · <?= $tr('待同步','処理待ち','Pending') ?>: <?= (int)$health['pending'] ?> · <?= $tr('失败','失敗','Failed') ?>: <?= (int)$health['failed'] ?> · <?= $tr('核对失败','照合失敗','Scan failures') ?>: <?= (int)$health['scan_failures'] ?></p>
-    <p class="help"><?= $tr('上次核对','最終照合','Last scan') ?>: <?= $stamp($health['last_scan']) ?> <?= $health['scanning']?$tr('核对中','照合中','Scanning'):'' ?><br>
-    <?= $tr('上次成功','前回の成功','Last success') ?>: <?= $stamp($health['last_success']) ?><br>
-    <?= $tr('上次 Webhook','最終 Webhook','Last webhook') ?>: <?= $stamp($health['last_webhook']) ?></p>
-    <?php if (!empty($health['last_error'])): ?>
-    <p><?= $tr('最近失败原因','直近のエラー','Last error') ?>: <?= $tr(...hx_failure($health['last_error'])) ?></p>
-    <?php endif; } catch(Throwable){ echo '<p>'. $tr('同步状态不可用','同期状態を取得できません','Sync status unavailable').'</p>'; } endif; ?>
-    <?php if (!empty($_SESSION['hx_test_ok'])): unset($_SESSION['hx_test_ok']); ?>
-    <p><?= $tr('只读连接成功。','読み取りテストに成功しました。','Read-only connection succeeded.') ?></p>
-    <?php endif; ?>
+    <details><summary><?= $tr('连接设置','接続設定','Connection settings') ?></summary>
+    <p class="help"><?= $tr('令牌需要读取房源和订单、写入自定义字段及管理 Webhook 的权限。修改连接或映射前请先停用同步。','物件・予約の読み取り、カスタム項目の書き込み、Webhook 管理の権限が必要です。接続や対応を変更する前に同期を無効にしてください。','Allow property and reservation reads, custom field writes and webhook management. Disable sync before editing connections or mappings.') ?></p>
     <p class="help"><?= $tr('自动同步登记链接，需要可写令牌和定时任务。凭据加密保存在网站目录外，不随备份恢复。','登録リンクの自動同期には書き込み可能なトークンと定期実行が必要です。認証情報は公開領域外に暗号化して保存され、復元対象外です。','Registration link sync requires a writable token and scheduled worker. Credentials are encrypted outside the web root and excluded from backups.') ?></p>
     <?= $form ?>
     <?php if (!$locked): ?>
@@ -219,8 +251,10 @@ function hostex_panel(): void {
     <?php endif; ?>
     <button class="secondary" name="action" value="hostex_test" formnovalidate><?= $tr('测试连接（只读）','接続テスト（読み取りのみ）','Test connection (read only)') ?></button></form>
     <?php if (!$c['direct'] && $c['base_url']): ?><p>Webhook: <code><?= e($c['base_url']) ?>hostex_webhook.php</code></p><?php endif; ?>
+    </details>
     <?php if ($c['properties']): ?>
-    <?= $form ?><h4><?= $tr('房源 → 酒店','物件 → ホテル','Property → Hotel') ?></h4>
+    <details><summary><?= $tr('房源 → 酒店','物件 → ホテル','Property → Hotel') ?></summary>
+    <?= $form ?>
     <?php foreach ($c['properties'] as $id=>$title): $selected=$c['mapping'][$id]??0; ?>
     <label><?= e($title) ?> #<?= e($id) ?>
     <select name="mapping[<?= e($id) ?>]" <?= $locked?'disabled':'' ?>>
@@ -228,7 +262,7 @@ function hostex_panel(): void {
     <?php foreach ($active as $key=>$name): ?><option value="<?= e($key) ?>" <?= $key===$selected?'selected':'' ?>><?= e($name) ?></option><?php endforeach; ?>
     </select></label>
     <?php endforeach; ?>
-    <?php if (!$locked): ?><button name="action" value="hostex_map"><?= $tr('保存映射','対応を保存','Save mappings') ?></button><?php endif; ?></form>
+    <?php if (!$locked): ?><button name="action" value="hostex_map"><?= $tr('保存映射','対応を保存','Save mappings') ?></button><?php endif; ?></form></details>
     <?php endif; ?>
     <?php if ($locked || $c['mapping']): ?>
     <?= $form ?>
@@ -240,6 +274,41 @@ function hostex_panel(): void {
     <?php else: ?>
     <button name="action" value="hostex_enable"><?= $tr('启用已保存的映射并创建 Webhook','保存済みの対応で有効化し Webhook を作成','Enable saved mappings and create webhook') ?></button>
     <?php endif; ?></form>
-    <?php endif; ?></section>
+    <?php endif; ?>
+    <script>
+    (()=>{
+        const panel=document.currentScript.closest('.hx-panel');
+        const progress=panel.querySelector('[name=progress]'), tags=panel.querySelector('[name=tags]');
+        if(progress){
+            const update=()=>{tags.disabled=!progress.checked; if(tags.disabled) tags.checked=false;};
+            progress.addEventListener('change',update);
+            update();
+        }
+        // Preserve the submitter's action in POST; disabled buttons are omitted.
+        panel.addEventListener('submit',event=>{
+            if(panel.hasAttribute('aria-busy')) return event.preventDefault();
+            const button=event.submitter;
+            if(!button?.dataset.busy) return;
+            panel.setAttribute('aria-busy','true');
+            button.dataset.label=button.textContent;
+            button.textContent=button.dataset.busy;
+        });
+        window.addEventListener('pageshow',()=>{
+            panel.removeAttribute('aria-busy');
+            panel.querySelectorAll('[data-label]').forEach(b=>b.textContent=b.dataset.label);
+        });
+        panel.querySelector('.hx-copy').addEventListener('click',async event=>{
+            const text=panel.querySelector('.hx-command'), status=event.currentTarget.nextElementSibling;
+            try {
+                await navigator.clipboard.writeText(text.value);
+                status.textContent=<?= json_encode($tr('已复制','コピーしました','Copied')) ?>;
+            } catch {
+                text.focus(); text.select();
+                status.textContent=<?= json_encode($tr('请手动复制','手動でコピーしてください','Copy the selected text manually')) ?>;
+            }
+        });
+    })();
+    </script>
+    </section>
     <?php
 }

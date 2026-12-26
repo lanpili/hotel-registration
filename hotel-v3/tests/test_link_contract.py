@@ -42,10 +42,8 @@ $db->exec('DROP TABLE IF EXISTS invitations;CREATE TABLE invitations(id INTEGER 
 if(!$db->querySingle("SELECT count(*) FROM pragma_table_info('bookings') WHERE name='invitation_id'"))$db->exec('ALTER TABLE bookings ADD COLUMN invitation_id INTEGER');
 $db->exec("INSERT INTO invitations VALUES(42,2,'demo','order-private','2030-04-01','2030-04-05',4,'active',strftime('%s','now')+3600);
 INSERT INTO bookings(reference,hotel_id,arrival,departure,guest_count,created_at,invitation_id) VALUES('Example',2,'2030-04-02T15:00','2030-04-05T10:00',2,'2030-01-01T00:00:00+09:00',42)");
-integration_emit('registration.created',1);echo $db->querySingle('SELECT payload FROM integration_outbox');""")
-        self.assertNotIn('order-private',payload)
-        self.assertNotIn('0123456789abcdef',payload)
-        self.assertEqual(json.loads(payload)['data']['invitation'],dict(id=42,dates_changed=True,registered=2,expected=4))
+integration_emit('registration.created',1);echo $db->querySingle("SELECT count(*) FROM sqlite_master WHERE name='integration_outbox'");""")
+        self.assertEqual(payload,'0')
         request="$_SERVER['HTTPS']='on';$_SERVER['REQUEST_METHOD']='GET';$_SERVER['HTTP_AUTHORIZATION']='Bearer '.str_repeat('x',42);$_SERVER['QUERY_STRING']='registration_id=Example';parse_str($_SERVER['QUERY_STRING'],$_GET);require 'api/v1/registrations.php';"
         data=json.loads(self.php(request))
         self.assertEqual(data['data'][0]['invitation'],dict(id=42,dates_changed=True,registered=2,expected=4,source='demo',order_id='order-private',status='active'))

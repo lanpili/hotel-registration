@@ -1,4 +1,4 @@
-import subprocess, time, os, unittest
+import os, unittest
 import test_desk
 
 class SaveAndSync(unittest.TestCase):
@@ -11,7 +11,7 @@ function hx_dir(bool $create){return PRIVATE_DIR;}
 function hx_config(){return json_decode(file_get_contents('settings.json'),true);}
 function hx_store($c){file_put_contents('settings.json',json_encode($c));}
 function hx_api($method,$path,$params=[]){
- if (!file_exists('called')) {touch('called');usleep(700000);}
+ touch('called');
  return ['reservations'=>[]];
 }
 """)
@@ -20,16 +20,10 @@ function hx_api($method,$path,$params=[]){
         self.get(self.view,dict(csrf='demo',action='hostex_progress',progress='1',tags='1'))
 
     def test_save_then_sync(self):
-        # Emulate FPM returning the settings GET while shutdown work is still running.
-        code="session_id('desk');$_SERVER['HTTPS']='on';$_SERVER['REQUEST_METHOD']='GET';$_GET['view']='integration';require 'admin.php';"
-        with subprocess.Popen(['php','-d','session.save_path='+str(self.site),'-r',code],cwd=self.site,stdout=subprocess.DEVNULL) as p:
-            for _ in range(150):
-                if p.poll() is not None or (self.site/'called').exists():break
-                time.sleep(.01)
-            self.allow_rejection=True
-            response=self.get(self.view,dict(csrf='demo',action='hostex_sync_now'))
-            self.assertFalse('正在处理其他任务' in response or 'Another task is running' in response or '処理中です' in response,'hostex_busy')
-            self.assertEqual(len(response),0,'Expected sync redirect, got an error page')
+        self.assertIn('data-hx-result="hostex_progress"',self.get(self.view))
+        self.assertFalse((self.site/'called').exists())
+        response=self.get(self.view,dict(csrf='demo',action='hostex_sync_now'))
+        self.assertEqual(response,'','Expected sync redirect')
         self.assertTrue((self.site/'called').exists())
         self.assertIn('data-hx-result="hostex_sync_now"',self.get(self.view))
 
@@ -45,8 +39,25 @@ function hx_api($method,$path,$params=[]){
             for width in (375,1280):
                 page.set_viewport_size(dict(width=width,height=860))
                 box=page.locator('#module-hostex input[name=progress]').bounding_box()
-                self.assertLessEqual(max(box['width'],box['height']),24)
+                self.assertTrue(38<=box['width']<=54 and 22<=box['height']<=32)
                 a,b=[page.locator('button[value=hostex_'+x+']').bounding_box() for x in ['progress','sync_now']]
                 self.assertGreaterEqual(b['y']-a['y']-a['height'],10)
                 self.assertTrue(page.locator('#module-hostex').evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
+            panel=page.locator('.hx-panel')
+            self.assertEqual(panel.locator('details[open]').count(),0)
+            panel.locator('.hx-command').evaluate('e=>e.closest("details").open=true')
+            self.assertIn(str(self.site/'hostex_worker.php'),panel.locator('.hx-command').input_value())
+            page.evaluate('Object.defineProperty(navigator,"clipboard",{value:{writeText:text=>window.copied=text}})')
+            panel.locator('.hx-copy').click()
+            self.assertEqual(page.evaluate('window.copied'),panel.locator('.hx-command').input_value())
+            panel.locator('[name=progress]').uncheck()
+            self.assertTrue(panel.locator('[name=tags]').is_disabled())
+            self.assertFalse(panel.locator('[name=tags]').is_checked())
+            page.evaluate('document.addEventListener("submit",e=>{e.preventDefault();window.action=new FormData(e.target,e.submitter).get("action")})')
+            for action in ('hostex_progress','hostex_sync_now'):
+                button=panel.locator('button[value='+action+']')
+                button.click()
+                self.assertEqual(button.inner_text(),button.get_attribute('data-busy'))
+                self.assertEqual(page.evaluate('window.action'),action)
+                page.evaluate('window.dispatchEvent(new Event("pageshow"))')
             browser.close()

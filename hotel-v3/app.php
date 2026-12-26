@@ -372,23 +372,17 @@ function t(string $key): string {
     $translations['自动备份按份数保留，不按容量限制；护照文件较多时请留意服务器空间。']=['自動バックアップは容量ではなく件数で保持します。旅券ファイルが多い場合はサーバー容量にご注意ください。','Automatic backups are retained by count, not total size. Monitor server storage when many passport files are kept.'];
     $translations['关键词使用包含匹配；记录量很大时搜索可能变慢。']=['キーワード検索は部分一致です。記録が増えると検索が遅くなる場合があります。','Keyword search uses substring matching and may slow down as records grow.'];
     $translations['外部系统对接']=['外部システム連携','External system integration'];
-    $translations['GET API 仅返回记录事实；新安装保持关闭。测试事件只有管理员主动触发时才会投递。']=['GET APIは記録された事実のみを返します。新規インストールでは無効です。テストイベントは管理者が明示的に実行した場合のみ送信されます。','The GET API returns registration facts only and is disabled on a new install. Test events are sent only when an administrator explicitly triggers them.'];
     $translations['启用只读 API']=['読み取り専用APIを有効化','Enable read-only API'];
-    $translations['启用 Webhook']=['Webhookを有効化','Enable webhook'];
-    $translations['Webhook HTTPS URL']=['Webhook HTTPS URL','Webhook HTTPS URL'];
     $translations['保存']=['保存','Save'];
     $translations['创建 API Token']=['API Tokenを作成','Create API token'];
     $translations['请选择酒店。']=['ホテルを選択してください。','Select a hotel.'];
     $translations['生成 Token']=['Tokenを生成','Generate token'];
-    $translations['生成/轮换 Webhook Secret']=['Webhook Secretを生成／更新','Generate or rotate webhook secret'];
     $translations['Token']=['Token','Tokens'];
     $translations['已撤销']=['取消済み','Revoked'];
     $translations['有效']=['有効','Active'];
     $translations['撤销']=['取消','Revoke'];
-    $translations['待投递事件']=['配信待ちイベント','Pending events'];
     $translations['次数']=['回','attempts'];
     $translations['错误']=['エラー','error'];
-    $translations['手动重发']=['手動で再送','Retry now'];
     $translations['仅显示一次']=['一度だけ表示','shown once'];
     return $lang === 'zh' ? $key : ($translations[$key][$lang === 'ja' ? 0 : 1] ?? $key);
 }

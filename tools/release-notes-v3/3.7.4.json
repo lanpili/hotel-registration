@@ -1,1 +1,5 @@
-{"zh":"修复保存 Hostex 设置后立即同步可能提示任务忙的问题。设置页不再触发后台核对，保留登记记录页补漏、Webhook 和定时任务。优化手机与电脑布局，区分保存和同步反馈。升级前请备份。","ja":"Hostex 設定の保存直後に手動同期が競合する問題を修正。設定画面の自動同期を停止し、表示と操作結果を改善しました。更新前にバックアップしてください。","en":"Avoid a sync conflict after saving Hostex settings. Settings views no longer launch a worker. Improved checkboxes, spacing and feedback. Back up before upgrading."}
+{
+  "zh": "3.7.4 移除通用出站 Webhook，旧通知设置和待发队列不再使用。升级前停用旧 integration_worker.php 计划任务并保存完整站外备份。只读 API、酒店授权、登记历史及 Hostex 入站订单事件继续保留。\n使用站点账户每 5 分钟执行一次 `php /实际安装目录/hostex_worker.php`。CLI 和网站须使用兼容的 PHP 版本和相同的密钥目录。近期 7 天每小时核对，未来一年每天东京时间 03:00 起分段补漏。任务拥堵或失败时可能延后。访问后台不再驱动同步。最近运行仅表示 CLI 启动，不等于所有任务成功。升级不会替你安装定时任务。\n优化 Hostex 设置、同步反馈和登记进度回传。",
+  "ja": "汎用の送信 Webhook と配信キューを廃止。更新前に完全バックアップを取り、旧配信ジョブを停止してください。Hostex の予約通知と照会 API は継続。hostex_worker.php を5分おきに設定してください。直近7日間は毎時、年間照合は日本時間午前3時から。設定画面と進捗同期も改善。",
+  "en": "Back up first. Retire the legacy outbound webhook job; outgoing settings and delivery queue are removed. Read API and Hostex inbound events remain. Schedule hostex_worker.php every five minutes. Near-term reconciliation hourly, annual horizon daily from 03:00 Tokyo. Updated settings and progress sync."
+}

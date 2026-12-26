@@ -130,7 +130,7 @@ def test_manual_sync():
     run_php(r'''
     function panel(){ob_start();hostex_panel();return ob_get_clean();}
     function hx_manual_sync(){global $runs,$error;$runs++;if($error)throw new RuntimeException($error);}
-    function hx_health(){return ['last_worker'=>$GLOBALS['worker']??0,'pending'=>3,'failed'=>2,'scan_failures'=>1,'last_scan'=>1,'last_webhook'=>2,'last_success'=>3,'succeeded'=>17,'scanning'=>true,'last_error'=>$GLOBALS['reason']];}
+    function hx_health(){return ['last_worker'=>$GLOBALS['worker']??0,'pending'=>3,'failed'=>2,'scan_failures'=>1,'last_near'=>4,'next_retry'=>5,'next_near'=>6,'next_full'=>7,'last_scan'=>1,'last_webhook'=>2,'last_success'=>3,'succeeded'=>17,'scanning'=>true,'last_error'=>$GLOBALS['reason']];}
     $runs=0;$error='';$reason='hostex_http_401';
     check(!str_contains(panel(),'hostex_sync_now'));rejects(fn()=>hostex_admin('hostex_sync_now'));check(!$runs);
     $c=hx_config();$c['enabled']=true;hx_store($c);
@@ -138,9 +138,13 @@ def test_manual_sync():
         $html=panel();check(str_contains($html,'hostex_worker.php') && str_contains($html,'{{cf.registration_link}}'));check(str_contains($html,$label)&&str_contains($html,'401')&&str_contains($html,'17'));
         check(preg_match('~<form [^>]*><input name="csrf">\s*<button [^>]*value="hostex_sync_now"~',$html));
     }
-    check(str_contains($html,'readonly value="{{cf.registration_link}}"') && str_contains($html,'every minute'));
+    check(str_contains($html,'readonly value="{{cf.registration_link}}"') && str_contains($html,'every 5 minutes'));
     check(str_contains($html,'Check cron'));
-    $worker=time()-301;check(str_contains(panel(),'Check cron'));
+    foreach(['Last near-term scan','Last full scan','Next retry','Next full scan','Next near-term scan'] as $text)check(str_contains($html,$text));
+    check(str_contains($html,getcwd().'/hostex_worker.php') && str_contains($html,'スケジュールの追加'));
+    check(substr_count($html,'role="switch"')===2);
+    $worker=time()-301;check(!str_contains(panel(),'Check cron'));
+    $worker=time()-901;check(str_contains(panel(),'Check cron'));
     $worker=time();$html=panel();check(!str_contains($html,'Check cron') && str_contains($html,date('Y-m-d H:i:s T',$worker)));
     $lock=fopen(hx_dir(true).'/admin.lock','c');flock($lock,LOCK_EX);
     hostex_admin('hostex_sync_now');check($runs===1);fclose($lock);
@@ -205,7 +209,7 @@ def test_progress_panel():
         check(preg_match('~<form [^>]*><input name="csrf">((?:(?!</form>).)*)value="hostex_progress"~s',$html,$m));
         foreach(['progress','tags'] as $key)check(str_contains($m[1],'name="'.$key.'"')&&!str_contains($m[1],'checked'));
     }
-    $_POST=['progress'=>'1','tags'=>'1'];hostex_admin('hostex_progress');check(substr_count(panel(),'checked')===2);
+    $_POST=['progress'=>'1','tags'=>'1'];hostex_admin('hostex_progress');check(substr_count(panel(),'1" checked')===2);
     ''')
 
 

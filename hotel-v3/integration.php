@@ -29,23 +29,6 @@ function integration_secret_dir(bool $create=false):string {
         throw new RuntimeException('secret_write');
     return $dir;
 }
-function integration_save_secret(string $secret): void {
-    $dir=integration_secret_dir(true);
-    $tmp=@tempnam($dir,'key');
-    if(!$tmp)throw new RuntimeException('secret_write');
-    try{
-        if(dirname($tmp)!==$dir||!@chmod($tmp,0600)||@file_put_contents($tmp,$secret)!==64||!@rename($tmp,$dir.'/arashi.key'))
-            throw new RuntimeException('secret_write');
-    }finally{
-        if(is_file($tmp))@unlink($tmp);
-    }
-}
-function integration_secret(): string {
-    try{$file=integration_secret_dir().'/arashi.key';}
-    catch(RuntimeException){return '';}
-    $s=is_link($file)?false:@file_get_contents($file);
-    return is_string($s)&&preg_match('/^[a-f0-9]{64}$/D',$s)?$s:'';
-}
 function integration_endpoint(string $input):array {
     $url=trim($input);
     if(!str_contains($url,'://'))$url='https://'.$url;
@@ -68,19 +51,6 @@ function integration_target(string $url): array {
     }
     return [$host,$ips[0],$port];
 }
-function integration_queue(string $type,int $id,array $data): ?string {
-    if(!integration_enabled('webhook'))return null;
-    $hex=bin2hex(random_bytes(16));
-    $hex[12]='4';$hex[16]='89ab'[random_int(0,3)];
-    $event=vsprintf('%s%s-%s-%s-%s-%s%s%s',str_split($hex,4));
-    $now=date('c');
-    $payload=json_encode(['version'=>'1.0','event_id'=>$event,'event'=>$type,'timestamp'=>$now,'data'=>(object)$data],JSON_THROW_ON_ERROR);
-    $revision=$data['revision']??0;
-    query('INSERT INTO integration_outbox(event_id,event_type,booking_id,revision,payload,created_at,available_at)
-        VALUES(:event,:type,:id,:revision,:payload,:now,:now)',compact('event','type','id','revision','payload','now'));
-    return $event;
-}
-// Never expose the invite URL, random code, guest details or external identifier in a webhook.
 function integration_invitation(array $b,bool $detail=false):?array {
     if(empty($b['invitation_id']))return null;
     $row=rows("SELECT i.id,i.source,i.order_id,i.status,i.expires_at,i.arrival,i.departure,i.guest_count,
@@ -95,6 +65,7 @@ function integration_invitation(array $b,bool $detail=false):?array {
     }
     return $info;
 }
+// Record API revisions in the booking transaction, even while API reads are disabled.
 function integration_emit(string $type,int $id,?array $unused=null):?string {
     $b=rows('SELECT * FROM bookings WHERE id=:id',compact('id'))[0];
     [$b['arrival'],$b['departure']]=roster_period($b);
@@ -103,15 +74,11 @@ function integration_emit(string $type,int $id,?array $unused=null):?string {
     $loc=['hotel_id'=>$b['hotel_id'],'check_in'=>substr($b['arrival'],0,10),'check_out'=>substr($b['departure'],0,10)];
     $old=$last?['hotel_id'=>$last['hotel_id'],'check_in'=>$last['cin'],'check_out'=>$last['cout']]:null;
     if($old===$loc)$old=null;
-    $count=count(integration_names($id));
-    $data=['registration_id'=>$b['reference'],'revision'=>$rev,'guest_count'=>$count]+$loc;
-    if($binding=integration_invitation($b))$data['invitation']=$binding;
-    if($old)$data['previous']=$old;
     query('INSERT INTO integration_changes(booking_id,ref,revision,hotel_id,cin,cout,stamp,deleted,old_hotel,old_in,old_out)
         VALUES(:id,:ref,:rev,:hotel_id,:check_in,:check_out,:stamp,:deleted,:oh,:oi,:oo)',
         $loc+['id'=>$id,'ref'=>$b['reference'],'rev'=>$rev,'stamp'=>date('c'),'deleted'=>$b['deleted_at'],
         'oh'=>$old['hotel_id']??null,'oi'=>$old['check_in']??null,'oo'=>$old['check_out']??null]);
-    return integration_queue($type,$id,$data);
+    return null;
 }
 function integration_names(int $id):array {
     return array_values(array_filter(array_column(rows('SELECT name FROM guests WHERE booking_id=:id ORDER BY id',compact('id')),'name'),fn($v)=>trim($v)!==''));

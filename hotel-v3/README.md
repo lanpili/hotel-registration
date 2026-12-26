@@ -4,11 +4,11 @@ Current version: **3.7.4**. V3 is an independent, fresh installation. It does no
 
 ## 从 3.1.8 / 3.5.0 / 3.5.1 / 3.6.0 / 3.7.0 升级与验收
 
-3.7.4 仍使用数据库结构 4。从 3.6.0 直接升级无需迁移，原订单链接和登记关联保留。更早版本按下列步骤迁移。
+3.7.4 使用数据库结构 5。升级会删除旧通知队列和相关设置，保留原订单链接、登记关联与 API 授权。
 
 1. 安排维护时段，暂停外部写入及队列任务。确认有数据库快照、附件和升级临时文件所需空间。保留网站目录、完整数据库、`private` 及站外对接密钥的受保护副本。旧版生成 ZIP 成功不等于可恢复：先在隔离副本演练，不要在正式网站试恢复。
-2. 管理后台 → 系统更新（新版在系统设置中） → 检查更新。确认版本、备份和恢复密钥后再安装。程序更新不会更改对接密钥或重发历史事件。仅结构 2 或 3 的旧库在首次请求时先保存迁移前 SQLite 快照，再从结构 2 或 3 逐步迁移至 4。数据库迁移失败时停止写入并查日志。
-3. 检查各酒店记录、原附件、住宿者名簿、管理员日志及已配置的 Webhook，再恢复服务。**回退**时停写，保留新库和新附件；配套恢复旧程序、旧数据库和同期附件，单独核对迁移后的新增记录。`recovery.php` 只回退程序。网站搬迁或整库恢复不同于更新，恢复后应重配外部授权并重新对账。
+2. 管理后台 → 系统更新（新版在系统设置中） → 检查更新。确认版本、备份和恢复密钥后再安装。旧通用通知不会重发。结构 2、3 或 4 的旧库在首次请求时先保存迁移前 SQLite 快照，再逐步迁移至 5。数据库迁移失败时停止写入并查日志。
+3. 检查各酒店记录、原附件、住宿者名簿、管理员日志及已配置的 Hostex 订单通知，再恢复服务。**回退**时停写，保留新库和新附件；配套恢复旧程序、旧数据库和同期附件，单独核对迁移后的新增记录。`recovery.php` 只回退程序。网站搬迁或整库恢复不同于更新，恢复后应重配外部授权并重新对账。
 4. 不再接收订单快照。如曾自行配置计划任务，请先停止调用 `orders_import.php`。更新器覆盖三个旧入口并停用其功能，不删除历史私有快照、登记、附件和操作日志。订单匹配与提醒由外部系统负责。
 
 ## 后台使用
@@ -25,7 +25,7 @@ Current version: **3.7.4**. V3 is an independent, fresh installation. It does no
 - `?r=…` 在原安装目录打开，不需要第三方短网址服务。网站目录应以 `index.php` 为默认页。通过 HTTPS 分发给对应同组住客，不要公开、在统计工具中收集或在日志中保留完整查询串。持有链接的人员可以登记，链接本身不是身份认证。禁止缓存登记页及提交响应。
 - 自动选择酒店、预填订单日期和人数。客人可以修改日期、分次提交同行人；不回写原订单。请勿重复填写已经登记的人。登记进度表示已登记人数，不证明所有人的身份已经核验或已到店。
 - 住宿日期在登记记录和名簿中只展示一套；申报前请修正变更、排除取消和未入住的登记。停用链接并不等于删除登记。名簿以有效登记为依据，不代表渠道订单总量。
-- 专属登记的 Webhook 另含 `data.invitation`，仅包含内部关联编号 `id`、人数 `registered`、订单人数 `expected` 和日期差异 `dates_changed`。未关联登记不加该字段。授权查询登记详情可另取 `source`、`order_id` 和 `status`，不返回邀请凭证。`arrival_at`、`departure_at` 表示登记日期时间，不作为已到店或已退房的证明。外部系统应按登记编号回查后处理，不要因为日期变化丢弃关联。
+- 授权查询登记详情可另取 `source`、`order_id` 和 `status`，不返回邀请凭证。`arrival_at`、`departure_at` 表示登记日期时间，不作为已到店或已退房的证明。外部系统应按登记编号回查后处理，不要因为日期变化丢弃关联。
 
 ## 住客语言与链接
 
@@ -44,11 +44,13 @@ The deployment ZIP has a top-level hotel-v3/ directory. Put that directory at th
 
 ## V3 database upgrades
 
-The application version and V3 database schema version are separate. The current schema is version **4**. It adds optional order invitations and a nullable association for each registration. Version 3 adds a nullable submission fingerprint, an independent administrator activity log and report indexes. Existing registrations are not resubmitted. Release 3.1.0 added opt-in external integration tables through a forward-only, transactional migration. It does not backfill or transmit historical registration events.
+The application version and V3 database schema version are separate. The current schema is version **5**. It removes the legacy outbound queue and its settings. Version 4 adds optional order invitations and a nullable association for each registration. Version 3 adds a nullable submission fingerprint, an independent administrator activity log and report indexes. Existing registrations are not resubmitted. Release 3.1.0 added opt-in external integration tables through a forward-only, transactional migration. It does not backfill or transmit historical registration events.
 
 For a future V3 schema change, increase APP_SCHEMA_VERSION and add every sequential, forward-only step to schema_migrations.php. Each step runs in a transaction. Before applying a step, V3 saves a private SQLite snapshot. Restoring an older V3-format backup applies the same registered V3 migration steps to a temporary copy before restore. Do not use this mechanism to import another application's data.
 
-Sign in and open **External system integration → Webhook setup guide** for setup and troubleshooting. The source repository contains the API reference in INTEGRATION.md. Integration remains disabled until configured by an administrator.
+3.7.4 移除通用出站 Webhook，旧通知设置和待发队列不再使用。升级前停用旧 integration_worker.php 计划任务并保存完整站外备份。只读 API、酒店授权、登记历史及 Hostex 入站订单事件继续保留。
+
+使用站点账户每 5 分钟执行一次 `php /实际安装目录/hostex_worker.php`。CLI 和网站须使用兼容的 PHP 版本和相同的密钥目录。近期 7 天每小时核对，未来一年每天东京时间 03:00 起分段补漏。任务拥堵或失败时可能延后。访问后台不再驱动同步。最近运行仅表示 CLI 启动，不等于所有任务成功。升级不会替你安装定时任务。
 
 ## Backups and Sakura CRON
 

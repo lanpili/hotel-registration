@@ -39,7 +39,7 @@ class Desk(unittest.TestCase):
                         "parse_str('"+q+"',$_GET);$_POST=json_decode('"+json.dumps(post or {})+"',true);require 'admin.php';")
 
     def test_schema(self):
-        self.assertEqual(self.db.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone(), ('4',))
+        self.assertEqual(self.db.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone(), ('5',))
         self.assertIn('submission_hash', [c[1] for c in self.db.execute('pragma table_info(bookings)')])
         self.assertEqual(self.db.execute('select count(*) from admin_audit').fetchone(), (0,))
 
@@ -167,20 +167,13 @@ class Desk(unittest.TestCase):
         self.assertEqual(self.get('view=records&flag=missing').count('class="card record"'),3)
         self.assertNotIn('desk-home',self.get('view=records'))
 
-    def test_delivery(self):
-        for i in range(24):
-            self.db.execute("""INSERT INTO integration_outbox(event_id,event_type,booking_id,revision,payload,created_at,available_at,attempts,delivered_at)
-              VALUES (?,'registration.created',1,1,'PRIVATE',strftime('%Y-%m-%dT%H:%M:%S+09:00','now','+9 hours'),'2030-01-01T01:02:03+09:00',?,?)""", (str(i), 6 if i==0 else 1,None if i<22 else '2020-01-01T00:00:00+09:00'))
-        self.db.commit()
-        p=self.get('view=integration&queue_page=2')
-        self.assertTrue('data-delivery="exhausted"' in p and '2030-01-01 01:02' in p)
-        self.assertNotIn('PRIVATE',p)
-        self.assertIn('8.3%',p)
-        self.assertEqual(self.get('view=integration&queue_state=sent').count('data-delivery="sent"'),2)
-        self.assertIn('queue-alert',self.get())
-        self.get('view=integration',dict(action='integration_retention',csrf='demo',retention='30'))
-        self.php("require 'app.php';desk_trim_delivered();")
-        self.assertEqual(self.db.execute('select count(*),count(delivered_at) from integration_outbox').fetchone(),(22,0))
+    def test_api_only(self):
+        for lang in ('zh','ja','en'):
+            page=self.get('view=integration&lang='+lang)
+            self.assertIn('api_enabled',page)
+            for key in ('webhook_url','webhook_enabled','integration_retention','data-delivery=','webhook-guide'):
+                self.assertNotIn(key,page)
+        self.assertIsNone(self.db.execute("SELECT 1 FROM sqlite_master WHERE name='integration_outbox'").fetchone())
 
     def test_languages(self):
         for code,heading,guest in [('ko','숙박 등록','동행인'),('zh-TW','入住登記','同行者')]:

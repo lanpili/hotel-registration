@@ -55,9 +55,9 @@ class Invitations(unittest.TestCase):
         self.migrate()
         self.assertEqual(self.db.execute('SELECT cin,cout,old_in FROM integration_changes ORDER BY seq DESC').fetchone(),
                          ('2030-01-02','2030-01-03','2030-01-01'))
-        self.assertEqual(self.db.execute('SELECT count(*) FROM integration_outbox').fetchone()[0], 0)
+        self.assertIsNone(self.db.execute("SELECT 1 FROM sqlite_master WHERE name='integration_outbox'").fetchone())
         self.assertIsNone(self.db.execute('SELECT invitation_id FROM bookings').fetchone()[0])
-        self.assertEqual(self.php("require 'version.php'; echo APP_VERSION, ':', APP_SCHEMA_VERSION;"), '3.7.4:4')
+        self.assertEqual(self.php("require 'version.php'; echo APP_VERSION, ':', APP_SCHEMA_VERSION;"), '3.7.4:5')
 
     def test_invalid_legacy_correction(self):
         self.fixture(3)
@@ -70,7 +70,7 @@ class Invitations(unittest.TestCase):
         for src in ROOT.glob('*.php'):
             shutil.copy(src, self.root)
         result = self.php("ini_set('session.save_path',getcwd()); require 'app.php'; echo $db->querySingle(\"SELECT value FROM app_meta WHERE key='schema_version'\"), ':', $db->querySingle('SELECT count(*) FROM invitations');")
-        self.assertEqual(result,'4:0')
+        self.assertEqual(result,'5:0')
         from contextlib import closing
         with closing(sqlite3.connect(self.root / 'private/hotel.sqlite')) as db:
             self.assertIn(('invitation_id','invitations'), [(x[3],x[2]) for x in db.execute('PRAGMA foreign_key_list(bookings)')])

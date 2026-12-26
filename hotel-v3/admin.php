@@ -16,7 +16,6 @@ function registration_module(string $name):void {
         require_once __DIR__.'/sandbox_panel.php';
     }
 }
-require_once __DIR__.'/delivery.php';
 header('Cache-Control: no-store');
 $message='';$error=false;
 $view=$_GET['view']??'records';
@@ -136,56 +135,12 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 if(!is_string($password)||!password_verify($password,$user['password_hash']))throw new RuntimeException(t('账号或密码不正确。'));
                 $installed=install_pending_update();$_SESSION['update_success']=$installed;
                 desk_log('install_update');header('Location: admin.php?view=update');exit;
-            }elseif($action==='integration_retention'){
-                $days=input($_POST,'retention',3);
-                if(!in_array($days,['0','30','90','180','365'],true))throw new RuntimeException(t('输入内容过长或格式错误。'));
-                put_setting('integration_retention',$days);$view='integration';$message=t('设置已保存。');
             }elseif($action==='integration_settings'){
-                $api=isset($_POST['api_enabled'])?'1':'0';$webhook=isset($_POST['webhook_enabled'])?'1':'0';
-                
-                $draftUrl=$url=input($_POST,'webhook_url',2048);
-                try{
-                    if($url!==''){
-                        [,,$url]=integration_endpoint($url);
-                        if($webhook==='1')integration_target($url);
-                    }
-                    if($webhook==='1'&&!$url)throw new RuntimeException('missing_url');
-                    if($webhook==='1'&&!integration_secret())throw new RuntimeException('missing_secret');
-                }catch(RuntimeException $err){
-                    $messages=[
-                        'invalid_target'=>['请输入公网域名或 HTTPS 地址，不含账号、查询参数或 # 片段。','公開ドメインまたは HTTPS URL を入力してください。認証情報、クエリ、フラグメントは使用できません。'],
-                        'missing_url'=>['请填写接收地址。','送信先を入力してください。'],
-                        'missing_secret'=>['请先取消勾选 Webhook 保存地址，再生成 Webhook Secret。','Webhook を無効にして保存し、Secret を生成してください。'],
-                        'dns_failed'=>['无法解析公网 IPv4 地址，请检查域名或 DNS 设置。','公開 IPv4 アドレスを解決できません。DNS を確認してください。'],
-                        'address_forbidden'=>['接收地址必须指向公网服务器。','公開サーバーを指定してください。']
-                    ];
-                    throw new RuntimeException($messages[$err->getMessage()][$lang==='ja'?1:0]??'Webhook URL');
-                }
-                $draftUrl=$url;
-                $db->exec('BEGIN IMMEDIATE');
-                try{
-                    put_setting('integration_webhook_url',$url);
-                    put_setting('integration_api',$api);
-                    put_setting('integration_webhook',$webhook);
-                    $db->exec('COMMIT');
-                }catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}
+    put_setting('integration_api',isset($_POST['api_enabled'])?'1':'0');
                 $view='integration';$message=t('设置已保存。');
             }elseif($action==='integration_token'){
                 $ids=array_values(array_unique(array_map('intval',$_POST['hotel_ids']??[])));$known=array_map('intval',array_column(hotels(),'id'));$ids=array_values(array_intersect($ids,$known));if(!$ids||empty($_POST['read_names']))throw new RuntimeException(t('请选择酒店。'));
                 $plain=rtrim(strtr(base64_encode(random_bytes(36)),'+/','-_'),'=');query('INSERT INTO integration_tokens(read_names,token_hash,hotel_ids,created_at) VALUES(1,:hash,:hotels,:created)',['hash'=>hash('sha256',$plain),'hotels'=>json_encode($ids),'created'=>date('c')]);$newToken=$plain;$view='integration';
-            }elseif($action==='integration_secret'){
-                $view='integration';
-                $secret=bin2hex(random_bytes(32));
-                try{integration_save_secret($secret);}
-                catch(RuntimeException $err){
-                    if($err->getMessage()==='secret_write')throw new RuntimeException($lang==='ja'
-                        ?'非公開フォルダーに書き込めません。PHP の書き込み権限と open_basedir を確認してください。'
-                        :'无法写入网站外的密钥目录，请检查 PHP 写入权限和 open_basedir 限制。');
-                    throw new RuntimeException($lang==='ja'
-                        ?'Web 公開領域外に専用フォルダーを作成し、Web PHP と CRON の ARASHI_SECRET_DIR に同じ絶対パスを指定してください。'
-                        :'无法确定安全目录。请在网站根目录外创建专用目录，并为 Web PHP 和 CRON 设置相同的 ARASHI_SECRET_DIR 绝对路径。');
-                }
-                $newSecret=$secret;
             }elseif($action==='integration_revoke'){
                 query('UPDATE integration_tokens SET revoked_at=:now WHERE id=:id AND revoked_at IS NULL',['now'=>date('c'),'id'=>(int)($_POST['token_id']??0)]);$view='integration';
             }elseif($action==='integration_delete_token'){
@@ -200,12 +155,6 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     $db->exec('COMMIT');
                 }catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}
                 $message=$lang==='ja'?'Token を削除しました。':'Token 已删除。';
-            }elseif(in_array($action,['integration_test','integration_retry'],true)){
-                $view='integration';
-                $rowId=(int)($_POST['event_row_id']??0);
-                [$status,$result]=delivery_once($action==='integration_test'?'test':'retry',$rowId);
-                $error=$result!=='';
-                $message=delivery_message($status,$result);
             }elseif($action==='backup_settings'){
                 $schedule=input($_POST,'schedule',10);$retention=input($_POST,'retention',2);
                 if(!in_array($schedule,['off','daily','weekly','monthly'],true)||!ctype_digit($retention)||(int)$retention<1||(int)$retention>60)throw new RuntimeException(t('输入内容过长或格式错误。'));
@@ -254,10 +203,9 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     if(!$booking||$existing>=10||($booking['guest_count']!==null&&$existing>=(int)$booking['guest_count']))throw new RuntimeException(t('输入内容过长或格式错误。'));
                     desk_check_capacity($booking,max($existing+1,(int)$booking['guest_count']),(int)$booking['hotel_id']);
                     save_roster_guest($id,roster_guest([]));
-                    $eventId=integration_emit('registration.updated',$id);
+                    integration_emit('registration.updated',$id);
                     $db->exec('COMMIT');
                 }catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}
-                delivery_on_commit($eventId);
                 $message=t('记录已保存。');
             }elseif($action==='edit'){
                 $id=(int)($_POST['id']??0);
@@ -290,14 +238,13 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     query("UPDATE bookings SET arrival=:arrival,departure=:departure,room=:room,remarks=:remarks,guest_count=:count,actual_arrival='',actual_departure='' WHERE id=:id",compact('arrival','departure','room','remarks','id')+['count'=>$guestCount]);foreach($valid as $guestId=>$data)save_roster_guest($id,$data,$guestId);
                     $savedBooking=rows('SELECT * FROM bookings WHERE id=:id',compact('id'))[0];
                     $changed=$source!==$savedBooking||$originalGuests!==booking_guests($id);
-                    $eventId=$changed?integration_emit('registration.updated',$id):null;
+                    if($changed)integration_emit('registration.updated',$id);
                     $db->exec('COMMIT');
                 }catch(Throwable $err){
                     $db->exec('ROLLBACK');
                     foreach($copies as $to=>$from)if(is_file($to))unlink($to);
                     throw $err;
                 }
-                delivery_on_commit($eventId);
                 foreach($copies as $from)unlink($from);
                 $_SESSION['admin_hotel_id']=$target;
                 $_GET['hotel_id']=$target;
@@ -311,10 +258,9 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                         if($action==='restore')desk_check_capacity($booking,(int)$booking['guest_count'],(int)$booking['hotel_id']);
                         if($action==='delete')query('UPDATE bookings SET deleted_at=:now WHERE id=:id AND deleted_at IS NULL',['now'=>date('c'),'id'=>$id]);
                         else query('UPDATE bookings SET deleted_at=NULL WHERE id=:id AND deleted_at IS NOT NULL',['id'=>$id]);
-                        $eventId=$db->changes()?integration_emit($action==='delete'?'registration.deleted':'registration.restored',$id):null;
+                        if($db->changes())integration_emit($action==='delete'?'registration.deleted':'registration.restored',$id);
                         $db->exec('COMMIT');
                     }catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}
-                    delivery_on_commit($eventId);
                 }
                 else{
                     $db->exec('BEGIN IMMEDIATE');
@@ -340,17 +286,6 @@ $authorized=admin();
 if($authorized && !empty($_SESSION['update_success'])){$message=t('更新完成。').' v'.$_SESSION['update_success'];unset($_SESSION['update_success']);}
 if($authorized){
     run_auto_backup();
-    // Settings redirects must not start a competing worker before Sync now.
-    if($_SERVER['REQUEST_METHOD']==='GET' && $view==='records' && in_array($_SERVER['HTTPS']??'',['on','1'],true)){
-        try{
-            require_once __DIR__.'/hostex.php';
-            require_once __DIR__.'/hostex_sync.php';
-            if(!empty(hx_config()['enabled']))hx_tick();
-        }catch(Throwable){error_log('Hostex: scheduled check unavailable');}
-    }
-    if(in_array($view,['records','integration'],true)){
-        try{desk_trim_delivered();}catch(Throwable){error_log('Hotel: delivery log cleanup failed');}
-    }
 }
 if($authorized && isset($_GET['auto_download'])){
     $name=input($_GET,'auto_download',100);
@@ -401,7 +336,7 @@ if(!$authorized): ?>
 <?php field('账号','username','','text',true); field('密码','password','','password',true); if(!$hasAdmin)field('确认密码','confirm','','password',true); ?>
 </div><div class="actions"><button type="submit"><?= e(t($hasAdmin?'登录':'创建管理员')) ?></button><?php if($hasHotels): ?><a href="index.php"><?= e(t('入住登记')) ?></a><?php endif; ?></div></form></section>
 <?php else: ?>
-<?php admin_nav($view);desk_queue_alert(); ?>
+<?php admin_nav($view); ?>
 <?php if(!empty($_SESSION['audit_failed'])){notice(desk_text('有操作未能写入日志。','操作履歴を保存できませんでした。','An audit entry could not be saved.'),true);unset($_SESSION['audit_failed']);} ?>
 <?php if($view==='audit'):desk_audit();elseif($view==='hotels'): ?>
 <section class="card"><h2><?= e(t('酒店管理')) ?></h2><p class="help"><?= e(t('可使用同一管理员账号管理多家酒店。每家酒店有独立登记链接、资料和照片目录。')) ?></p><?php if(!$hasHotels): ?><p class="notice"><?= e(t('尚未添加酒店。请先添加第一家酒店；它将使用原登记链接。')) ?></p><?php endif; ?>
@@ -426,22 +361,24 @@ if(!$authorized): ?>
 <div id="module-sandbox"><?php registration_module('sandbox'); sandbox_panel(); ?></div>
 <div id="module-hostex"><?php registration_module('hostex'); hostex_panel(); ?></div>
 <?php else: ?><p class="help"><?= e(desk_text('请通过 HTTPS 使用模拟登记和 Hostex 对接。','テスト登録と Hostex 連携には HTTPS が必要です。','Use HTTPS for test registrations and Hostex.')) ?></p><?php endif; ?>
-<?php define('HOTEL_ADMIN_GUIDE', true); require __DIR__.'/webhook_guide.php'; ?>
-<section class="card integration"><h2><?= e(t('外部系统对接')) ?></h2><p class="help"><?= e(t('GET API 仅返回记录事实；新安装保持关闭。测试事件只有管理员主动触发时才会投递。')) ?></p>
+<section class="card integration setup-guide" id="api-guide">
+<h2><?= e(desk_text('只读 API','読み取り専用 API','Read-only API')) ?></h2>
+<p class="help"><?= e(desk_text('新安装默认关闭。通过 HTTPS 启用并保存后，仅为需要查询的酒店生成 Token。请安全保存，Token 只显示一次。','初期設定は無効です。HTTPS で有効にして保存し、対象施設だけを選択して Token を発行してください。一度だけ表示されるので安全に保管してください。','Disabled by default. Enable and save over HTTPS, then issue a token only for the hotels you need. Store it securely; it is shown only once.')) ?></p>
+<details><summary><?= e(desk_text('查询登记记录','登録情報の照会','Query registrations')) ?></summary>
+<p><?= e(desk_text('请替换安装路径和登记编号，通过 HTTPS 请求，在请求头中传入 Token。核对酒店、日期及所有分页。撤销旧 Token 前先验证新 Token。','設置先のパスと登録番号を置き換え、HTTPS のリクエストヘッダーに Token を指定します。施設、日付、全ページを確認し、新しい Token を検証してから古いものを失効させてください。','Replace the installation path and registration ID. Send the token in the request header over HTTPS. Check the hotel, dates and all pages. Verify a replacement token before revoking the old one.')) ?></p>
+<pre><code>GET /arashi/api/v1/registrations?registration_id=demo-001
+Authorization: Bearer &lt;API_TOKEN&gt;</code></pre></details>
 <?php if(isset($newToken)): ?><div class="notice">API Token（<?= e(t('仅显示一次')) ?>）：<code><?= e($newToken) ?></code></div><?php unset($newToken);endif; ?>
-<?php if(isset($newSecret)): ?><div class="notice">Webhook Secret（<?= e(t('仅显示一次')) ?>）：<code><?= e($newSecret) ?></code></div><?php unset($newSecret);endif; ?>
-<form class="integration-stack" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_settings"><label class="integration-option"><input type="checkbox" name="api_enabled" <?= integration_enabled('api')?'checked':'' ?>> <?= e(t('启用只读 API')) ?></label><label class="integration-option"><input type="checkbox" name="webhook_enabled" <?= integration_enabled('webhook')?'checked':'' ?>> <?= e(t('启用 Webhook')) ?></label><label class="field"><span><?= e(t('Webhook HTTPS URL')) ?></span><input name="webhook_url" placeholder="https://example.com/webhook" value="<?= e($draftUrl??setting('integration_webhook_url')) ?>" maxlength="2048"><small><?= $lang==='ja'?'ドメインのみの場合は HTTPS のルートに送信します。':'只填域名会自动补全 HTTPS 并使用根路径。接收端有专用路径时请填写完整地址。' ?></small></label><button><?= e(t('保存')) ?></button></form>
-<div class="integration-actions"><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_secret"><button class="secondary"><?= e(t('生成/轮换 Webhook Secret')) ?></button></form>
-<form method="post"><?= csrf_field() ?><button class="secondary" name="action" value="integration_test"><?= $lang==='ja'?'接続テスト':'测试连接' ?></button></form>
-</div></section>
-<section class="card integration"><h3><?= e(t('创建 API Token')) ?></h3><form class="integration-stack" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_token"><label class="integration-option"><input required type="checkbox" name="read_names"><?= $lang==="ja"?"全宿泊者の氏名の読み取りを許可":"允许读取全部入住人姓名" ?></label><?php foreach(hotels() as $hotel): ?><label class="integration-option"><input type="checkbox" name="hotel_ids[]" value="<?= (int)$hotel['id'] ?>"> <?= e($hotel['name']) ?>（ID <?= (int)$hotel['id'] ?>）</label><?php endforeach; ?><button><?= e(t('生成 Token')) ?></button></form>
+<form class="integration-stack" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_settings"><label class="integration-option"><input type="checkbox" name="api_enabled" <?= integration_enabled('api')?'checked':'' ?>> <?= e(t('启用只读 API')) ?></label><button><?= e(t('保存')) ?></button></form>
+</section>
+<section class="card integration"><h3><?= e(t('创建 API Token')) ?></h3><form class="integration-stack" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_token"><label class="integration-option"><input required type="checkbox" name="read_names"><?= e(desk_text('允许读取全部入住人姓名','全宿泊者の氏名の読み取りを許可','Allow reading all guest names')) ?></label><?php foreach(hotels() as $hotel): ?><label class="integration-option"><input type="checkbox" name="hotel_ids[]" value="<?= (int)$hotel['id'] ?>"> <?= e($hotel['name']) ?>（ID <?= (int)$hotel['id'] ?>）</label><?php endforeach; ?><button><?= e(t('生成 Token')) ?></button></form>
 <h3><?= e(t('Token')) ?></h3>
 <?php foreach(rows('SELECT id,hotel_ids,revoked_at FROM integration_tokens ORDER BY id DESC') as $token):
     $revoked=$token['revoked_at']!==null;
-    $confirm=$lang==='ja'?'この取り消し済みの Token を完全に削除しますか？':'确定永久删除这条已撤销的 Token 记录吗？';
+    $confirm=desk_text('确定永久删除这条已撤销的 Token 记录吗？','この取り消し済みの Token を完全に削除しますか？','Permanently delete this revoked token record?');
 ?>
 <div class="integration-row">
-    <span>#<?= (int)$token['id'] ?> <?= $lang==='ja'?'ホテル':'酒店' ?> <?= e($token['hotel_ids']) ?> <?= e(t($revoked?'已撤销':'有效')) ?></span>
+    <span>#<?= (int)$token['id'] ?> <?= e(desk_text('酒店','ホテル','Hotels')) ?> <?= e($token['hotel_ids']) ?> <?= e(t($revoked?'已撤销':'有效')) ?></span>
     <form class="inline" method="post" <?php if($revoked): ?>data-confirm="<?= e($confirm) ?>"<?php endif; ?>>
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="<?= $revoked?'integration_delete_token':'integration_revoke' ?>">
@@ -451,33 +388,6 @@ if(!$authorized): ?>
 </div>
 <?php endforeach; ?>
 </section>
-<section class="card integration"><h3><?= $lang==='ja'?'配信状況':'投递状态' ?></h3>
-<?php
-$retryLocale=['zh'=>0,'ja'=>1,'en'=>2][$lang]??0;
-$cronState=rows("SELECT value FROM integration_settings WHERE key='cron_status'")[0]['value']??['暂无运行记录','実行記録なし','No runs recorded'][$retryLocale];
-$workerPath=__DIR__.'/integration_worker.php';
-$workerCommand="/usr/local/bin/php '".str_replace("'", "'\\''", $workerPath)."'";
-$dispatchMode=match(true){
-    function_exists('register_shutdown_function')&&function_exists('fastcgi_finish_request')=>'FastCGI',
-    function_exists('register_shutdown_function')&&function_exists('litespeed_finish_request')=>'LiteSpeed',
-    default=>$lang==='ja'?'即時送信（短いタイムアウト）':'立即投递（短超时）'
-};
-?>
-<p><?= $lang==='ja'?'保存後の送信方式（Cron 不要）':'保存后的投递方式（无需 Cron）' ?> · <?= e($dispatchMode) ?></p>
-<p class="help"><?= $lang==='ja'?'登録・編集・削除・復元の保存後に送信します。失敗した場合は手動で再送できます。':'新增、修改、删除和恢复登记后自动投递。失败时可在下方手动重发。' ?></p>
-<details><summary><?= e(['自动补发（可选）','自動再送（任意）','Automatic retries (optional)'][$retryLocale]) ?></summary>
-<p><?= e(['最近一次 CLI 队列运行','直近の CLI 実行','Last CLI run'][$retryLocale]) ?> · <?= e($cronState) ?></p>
-<p class="help"><?= e(['仅检查配置（不会发送事件）','設定の確認のみ（イベントは送信されません）','Configuration check only (no events sent)'][$retryLocale]) ?></p>
-<code><?= e($workerCommand) ?> --check</code>
-<p class="help"><?= e(['自动补发（可选）：此命令会实际发送待投递事件。仅在需要时设置 Cron 每分钟运行一次。','自動再送（任意）：未配信のイベントを実際に送信します。必要な場合のみ Cron で毎分実行してください。','Live automatic retries (optional): this command can deliver pending events. Schedule it with Cron every minute only if needed.'][$retryLocale]) ?></p>
-<code><?= e($workerCommand) ?></code>
-</details>
-<?php $stats=rows('SELECT max(delivered_at) ok,max(failed_at) bad,count(case when delivered_at is null then 1 end) pending FROM integration_outbox')[0]; ?>
-<div class="integration-stats">
-<?php foreach(['ok'=>['最近成功','最終成功'],'bad'=>['最近失败','最終失敗'],'pending'=>['积压','未配信']] as $key=>$labels): ?>
-<div><?= e($labels[$lang==='ja'?1:0]) ?><strong><?= e((string)($stats[$key]??'—')) ?></strong></div>
-<?php endforeach; ?></div>
-<?php desk_queue(); ?></section>
 <?php elseif($view==='update'): ?>
 <section class="card"><h2><?= e(t('系统更新')) ?></h2><p class="help"><?= e(t('当前版本')) ?>：v<?= e(APP_VERSION) ?></p><p class="muted"><?= e(t('只上传可信来源提供的专用更新ZIP。安装前下载完整备份；程序更新不会修改登记数据、照片和酒店设置。')) ?></p>
 <p class="help">PHP <?= e(PHP_VERSION) ?> · <?= $lang==='ja'?'更新元':'更新源' ?> <a href="<?= e(UPDATE_FEED_URL) ?>latest.json" target="_blank" rel="noreferrer">GitHub · lanpili/hotel-registration · updates</a></p>

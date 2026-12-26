@@ -98,10 +98,8 @@ function desk_actions(): array {
         'download_backup'=>'下载备份|バックアップ取得|Download backup','restore_backup'=>'恢复备份|バックアップ復元|Restore backup',
         'backup_extra'=>'高级备份操作|詳細バックアップ操作|Advanced backup operation',
         'install_update'=>'安装更新|更新適用|Install update','integration_settings'=>'对接设置|連携設定|Integration settings',
-        'integration_token'=>'生成令牌|トークン作成|Issue token','integration_secret'=>'更新密钥|シークレット変更|Update secret',
+        'integration_token'=>'生成令牌|トークン作成|Issue token',
         'integration_revoke'=>'撤销令牌|トークン失効|Revoke token','integration_delete_token'=>'删除令牌|トークン削除|Remove token',
-        'integration_retry'=>'补发|再送|Retry','integration_test'=>'测试连接|接続テスト|Test delivery',
-        'integration_retention'=>'投递记录保留期|配信履歴保存期間|Delivery retention',
         'orders_import'=>'导入订单|予約取込|Import reservations','orders_clear'=>'清除快照|予約データ消去|Clear snapshot',
     ];
 }
@@ -135,7 +133,7 @@ function desk_pages(string $view,string $key,int $page,int $pages,array $extra=[
     echo '<nav class="pagination">';
     foreach([-1=>'上一页',1=>'下一页'] as $delta=>$label){
         $next=$page+$delta;
-        if($next>0&&$next<=$pages)echo '<a class="button secondary" href="?'.e(http_build_query(['view'=>$view,$key=>$next]+$extra)).($view==='integration'?'#queue':'').'">'.e(t($label)).'</a>';
+        if($next>0&&$next<=$pages)echo '<a class="button secondary" href="?'.e(http_build_query(['view'=>$view,$key=>$next]+$extra)).'">'.e(t($label)).'</a>';
     }
     echo '<span>'.$page.' / '.$pages.'</span></nav>';
 }
@@ -162,49 +160,6 @@ function desk_flag_sql(string $flag):string {
             AND substr(other.stay_out,1,10)=substr(b.stay_out,1,10) AND trim(x.name)<>'')",
         default=>'1',
     };
-}
-function desk_trim_delivered(): void {
-    $days=(int)setting('integration_retention');
-    if(!in_array($days,[30,90,180,365],true))return;
-    query('DELETE FROM integration_outbox WHERE id IN (SELECT id FROM integration_outbox
-           WHERE delivered_at IS NOT NULL AND delivered_at<:cutoff AND locked_at IS NULL ORDER BY delivered_at LIMIT 200)',
-           ['cutoff'=>date('c',strtotime("-$days days"))]);
-}
-function desk_queue_alert():void {
-    $alerts=rows('SELECT count(*) n FROM integration_outbox WHERE delivered_at IS NULL AND (attempts>=6 OR failed_at IS NOT NULL OR created_at<:since)',
-                 ['since'=>date('c',time()-900)])[0]['n'];
-    if($alerts)echo '<a role="alert" class="notice error queue-alert" href="?view=integration#queue">Webhook · '.desk_text('失败或积压超过 15 分钟','失敗または15分以上未配信','Failed or pending over 15 minutes').' · '.(int)$alerts.' ›</a>';
-}
-function desk_queue(): void {
-    require_admin();
-    $states=[
-        'pending'=>[t('待投递事件'),'delivered_at IS NULL'],
-        'waiting'=>[desk_text('等待投递','待機中','Waiting'),'delivered_at IS NULL AND attempts<6'],
-        'exhausted'=>[desk_text('已耗尽','上限到達','Exhausted'),'delivered_at IS NULL AND attempts>=6'],
-        'sent'=>[desk_text('已成功','配信済み','Delivered'),'delivered_at IS NOT NULL'],
-    ];
-    $state=is_string($_GET['queue_state']??null)&&isset($states[$_GET['queue_state']])?$_GET['queue_state']:'pending';
-    $where=$states[$state][1];
-    $n=rows("SELECT count(*) n FROM integration_outbox WHERE $where")[0]['n'];
-    $pages=max(1,(int)ceil($n/20));$page=max(1,min($pages,(int)($_GET['queue_page']??1)));
-    $recent=rows("SELECT count(*) n,count(delivered_at) ok FROM integration_outbox WHERE created_at>=:start AND event_type<>'webhook.test'",['start'=>date('c',time()-7*86400)])[0]; ?>
-    <h3 id="queue"><?= desk_text('近 7 天新事件送达率','直近7日間の新規イベント配信率','Delivery of events created in the last 7 days') ?> · <?= $recent['n']?number_format(100*$recent['ok']/$recent['n'],1).'%':'—' ?> (<?= $recent['ok'] ?>/<?= $recent['n'] ?>)</h3>
-    <p class="help"><?= desk_text('不含测试。下方为最早可重试时间，需已配置自动补发，或手动重发。','テストを除く。次回は再送可能時刻です。自動再送の設定または手動再送が必要です。','Excludes tests. Next time is eligibility, not a guarantee. Configure automatic retries or resend manually.') ?></p>
-    <div class="quick-links"><?php foreach($states as $key=>[$label]): ?><a <?= $state===$key?'aria-current="page"':'' ?> href="?view=integration&amp;queue_state=<?= $key ?>#queue"><?= e($label) ?></a><?php endforeach; ?></div>
-    <?php foreach(rows("SELECT id,event_type,attempts,last_error,delivered_at,available_at,locked_at FROM integration_outbox WHERE $where ORDER BY id DESC LIMIT 20 OFFSET :offset",['offset'=>($page-1)*20]) as $item):
-        $kind=$item['delivered_at']?'sent':($item['attempts']>=6?'exhausted':'waiting');
-        $when=$item['delivered_at']?:$item['available_at'];
-        $busy=$item['locked_at']&&strtotime($item['locked_at'])>time()-90; ?>
-        <div class="activity" data-delivery="<?= $kind ?>"><div>#<?= (int)$item['id'] ?> · <?= e($item['event_type']) ?> · <?= (int)$item['attempts'] ?>/6<br>
-        <?= e($busy?desk_text('发送中','配信中','In progress'):$states[$kind][0]) ?> <?= e($item['last_error']) ?>
-        <?php if(!$busy && $kind!=='exhausted' && $when): ?><time><?= $kind==='waiting'?desk_text('可重试','再送可能','Eligible'):'' ?> <?= e(date('Y-m-d H:i',strtotime($when))) ?> JST</time><?php endif; ?></div>
-        <?php if($kind!=='sent'&&!$busy): ?><form class="inline" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_retry"><input type="hidden" name="event_row_id" value="<?= (int)$item['id'] ?>"><button><?= e(t('手动重发')) ?></button></form><?php endif; ?></div>
-    <?php endforeach;
-    desk_pages('integration','queue_page',$page,$pages,['queue_state'=>$state]); ?>
-    <form class="actions" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="integration_retention">
-    <label class="field"><?= desk_text('成功记录自动清理（天）','配信済み履歴の自動削除（日）','Delete delivered rows after (days)') ?>
-    <select name="retention"><?php $retention=(int)setting('integration_retention'); foreach([0,30,90,180,365] as $days): ?><option value="<?= $days ?>" <?= $retention===$days?'selected':'' ?>><?= $days?:desk_text('不清理','削除しない','Keep all') ?></option><?php endforeach; ?></select></label>
-    <button><?= e(t('保存')) ?></button></form><?php
 }
 // Call under BEGIN IMMEDIATE, after re-reading both the booking and its property.
 function desk_check_capacity(array $booking,int $count,int $hotel): void {

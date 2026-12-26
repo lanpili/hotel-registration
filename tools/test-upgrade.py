@@ -104,15 +104,15 @@ def upgrade(tmp, old, base, schema):
     with sqlite3.connect(db) as conn:
         assert conn.execute('PRAGMA integrity_check').fetchone()==('ok',)
         assert not conn.execute('PRAGMA foreign_key_check').fetchall()
-        assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==('4',)
+        assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==('5',)
         assert conn.execute('select reference,submission_hash,invitation_id from bookings').fetchone()==('Example',None,1 if schema=='4' else None)
         assert conn.execute('select name from guests').fetchone()==('Demo',)
         assert conn.execute('select count(*) from integration_changes').fetchone()==(1,)
         assert conn.execute("select value from settings where key='integration_api'").fetchone()==('1',)
-        assert conn.execute('select count(*) from integration_outbox').fetchone()==(0,)
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='integration_outbox'").fetchone(), 'obsolete notification queue remains'
     conn.close()
     if schema=='4':
-        assert set(snapshots.glob('*.sqlite'))==prior_snapshots
+        assert len(set(snapshots.glob('schema-4-*.sqlite'))-prior_snapshots)==1
         assert php("require_once 'invitations.php';echo invitation_resolve('DemoInviteToken1')['order_id'],':',invitation_progress(1);")=='Example:1'
     else:
         assert len(list(snapshots.glob(f'schema-{schema}-*.sqlite')))==1
@@ -142,7 +142,7 @@ def upgrade(tmp, old, base, schema):
         assert audits==([('Operator',1)] if schema=='3' else [])
         assert conn.execute("SELECT value FROM settings WHERE key='auto_backup_schedule'").fetchone()==('monthly',)
     conn.close()
-    print(f'{old} → {version}: {len(allowed)} OTA payloads, schema {schema} → 4, records, settings, marker, retired imports and reports, {len(views)} admin routes OK')
+    print(f'{old} → {version}: {len(allowed)} OTA payloads, schema {schema} → 5, records, settings, marker, retired imports and reports, {len(views)} admin routes OK')
 
 for old, base, schema in BASES:
     with tempfile.TemporaryDirectory() as tmp:

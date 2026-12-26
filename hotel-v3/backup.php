@@ -127,7 +127,7 @@ function backup_locked(): string {
 }
 
 const BACKUP_TABLES = ['settings','admins','hotels','invitations','bookings','guests','files','integration_tokens',
-    'integration_settings','integration_outbox','integration_revisions','integration_rate','integration_changes'];
+    'integration_rate','integration_changes'];
 
 function backup_upload(array $upload): string {
     $tmp=$upload['tmp_name']??null;
@@ -285,7 +285,7 @@ function backup_apply(ZipArchive $zip,SQLite3 $check,string $snapshot,int $total
             backup_documents($zip,$check,$newFiles);
             foreach(array_reverse(BACKUP_TABLES) as $table)$db->exec('DELETE FROM main.'.$table);
             foreach(BACKUP_TABLES as $table){
-                if(in_array($table,['integration_tokens','integration_outbox','integration_rate'],true))continue;
+                if(in_array($table,['integration_tokens','integration_rate'],true))continue;
                 $columns=array_column(rows('PRAGMA main.table_info('.$table.')'),'name');
                 if($table==='invitations'){
                     // Ignore even valid-looking archived tokens: a restore must not

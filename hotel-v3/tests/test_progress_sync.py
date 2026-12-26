@@ -93,6 +93,27 @@ class Progress(test_guest.Site):
         self.scan()
         self.assertFalse(self.log.exists())
 
+    def test_registration_shutdown(self):
+        from urllib.request import Request, urlopen
+        self.worker()
+        q = self.queue()
+        q.executescript("INSERT INTO jobs(stay,reservation,due) VALUES('X','X',0),('Y','Y',0);")
+        (self.root/'change.php').write_text("""<?php
+            define('REG_API',true); require 'app.php';
+            $db->exec("BEGIN; INSERT INTO bookings(reference,hotel_id,arrival,departure,guest_count,created_at,invitation_id)
+                SELECT 'Example',2,'2099-01-01T15:00','2099-01-03T10:00',2,'',id FROM invitations;");
+            $db->exec(isset($_POST['rollback'])?'ROLLBACK':'COMMIT');
+            echo 'ok';""")
+        self.log.unlink()
+        for data in (b'rollback=1',b'commit=1'):
+            with urlopen(Request(self.url+'change.php',data),timeout=3) as response:
+                self.assertEqual(response.read(), b'ok')
+            with urlopen(self.page_url,timeout=3): pass
+            if data.startswith(b'rollback'): self.assertFalse(self.log.exists())
+        self.assertEqual(self.order()['custom_fields']['registration_progress'], '2/3')
+        self.assertEqual(q.execute('SELECT sum(attempts) FROM jobs').fetchone(),(0,))
+        self.assertEqual(self.db.execute('SELECT * FROM hostex_dirty').fetchall(),[])
+
     def test_dirty_preserves_backoff_and_unmapped(self):
         self.worker()
         self.book(1)

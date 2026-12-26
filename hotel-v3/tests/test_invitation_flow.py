@@ -87,10 +87,7 @@ class InvitationFlow(test_guest.Site):
         self.assertTrue(detail['invitation']['dates_changed'])
         progress=api('invitation_api.php?hotel_id=2&source=demo&order_id=O-123')
         self.assertEqual((progress['progress'],progress['arrival'],progress['departure']),(1,'2099-01-01','2099-01-04'))
-        raw=self.db.execute('SELECT payload FROM integration_outbox').fetchone()[0]
-        self.assertEqual(json.loads(raw)['data']['invitation'],dict(id=issued['id'],registered=1,expected=2,dates_changed=True))
-        self.assertNotIn('O-123',raw)
-        self.assertNotIn(url.split('=')[-1],raw)
+        self.assertIsNone(self.db.execute("SELECT 1 FROM sqlite_master WHERE name='integration_outbox'").fetchone())
         api('invitation_api.php',dict(order,action='cancel'))
         with self.assertRaises(HTTPError) as ctx:
             urlopen(url,timeout=5)

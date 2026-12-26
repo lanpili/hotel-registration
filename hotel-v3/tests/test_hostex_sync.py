@@ -22,6 +22,7 @@ class Sync(test_guest.Site):
             file_put_contents('calls',json_encode([$method,$path,$params])."\\n",FILE_APPEND);
             $data=json_decode(file_get_contents('remote'),true);
             if(file_exists('offline'))throw new Exception('private error');
+            if(isset($params['start_check_in_date']) && !file_exists('near'))return ['reservations'=>[]];
             if(isset($params['start_check_out_date']) && file_exists('pages')) {
                 $offset=$params['offset'];
                 if($offset===100 && file_exists('throttle'))throw new RuntimeException('hostex_http_429');
@@ -179,14 +180,16 @@ class Sync(test_guest.Site):
         self.assertEqual(self.db.execute("select source from invitations where status='active'").fetchall(),[('other',)])
         self.assertEqual((self.root/'calls').read_text().count('PATCH'),2)
 
-    def test_lock_and_tick(self):
+    def test_lock_and_worker(self):
         with (self.root/'private/hostex.lock').open('w') as f:
             fcntl.flock(f,fcntl.LOCK_EX)
             self.assertEqual(self.hook(),200)
             self.assertEqual(self.hook('update'),200)
             self.assertFalse((self.root/'calls').exists())
             self.assertEqual(self.worker()['pending'],1)
-        subprocess.run(['php','-r',"define('REG_API',true);require 'app.php';require 'integration.php';require 'hostex.php';require 'hostex_sync.php';hx_tick();hx_tick();"], cwd=self.root,check=True)
+        self.worker()
+        first = json.loads((self.root/'calls').read_text().splitlines()[0])
+        self.assertEqual(first[2].get('reservation_code'),'A')
         self.assertEqual(self.db.execute('select count(*) from invitations').fetchone(),(1,))
         self.assertEqual((self.root/'calls').read_text().count('PATCH'),1)
 
@@ -208,6 +211,45 @@ class Sync(test_guest.Site):
     def pages(self):
         return [args for _, _, args in map(json.loads, (self.root/'calls').read_text().splitlines())
                 if 'start_check_out_date' in args]
+
+    def test_near_priority(self):
+        (self.root/'near').touch()
+        q=self.queue()
+        self.hook()
+        (self.root/'field').unlink()
+        q.executescript("UPDATE scan SET due=9999999999;" + ''.join(
+            f"INSERT INTO jobs(stay,reservation,due) VALUES('S{j}','X',0);" for j in range(22)))
+        status=self.worker()
+        self.assertTrue((self.root/'field').exists())
+        self.assertGreater(status['next_retry'],0)
+
+    def test_schedule(self):
+        from datetime import datetime, timedelta, timezone
+        jst = timezone(timedelta(hours=9))
+        status = self.worker()
+        self.assertIn('next_near', status)
+        self.assertEqual(datetime.fromtimestamp(status['next_full'], jst).strftime('%H:%M:%S'), '03:00:00')
+        self.assertEqual(status['next_near'],status['last_near']+3600)
+        log = self.root/'calls'
+        log.write_text('')
+        self.worker()
+        self.assertEqual(log.read_text(), '')
+        q = self.queue()
+        q.executescript('UPDATE near_scan SET due=0;')
+        (self.root/'offline').touch()
+        failure = self.worker()
+        self.assertEqual(failure['scan_failures'],1)
+        self.assertEqual(failure['next_retry'],failure['next_near'])
+        (self.root/'offline').unlink()
+        self.worker()
+        self.assertEqual(len(log.read_text().splitlines()),1)
+        q.executescript('UPDATE near_scan SET due=0;')
+        self.assertEqual(self.worker()['scan_failures'],0)
+        first,retry = map(json.loads,log.read_text().splitlines())
+        self.assertEqual(first,retry)
+        today = datetime.now(jst).date()
+        self.assertEqual(first[2]['start_check_in_date'], today.isoformat())
+        self.assertEqual(first[2]['end_check_in_date'], (today+timedelta(days=6)).isoformat())
 
     def test_window_coverage(self):
         from datetime import date, timedelta, timezone, datetime
@@ -258,7 +300,7 @@ class Sync(test_guest.Site):
         (self.root/'offline').touch()
         self.assertEqual(self.hook(),200)
         q = self.queue()
-        q.executescript("update jobs set attempts=5,due=0; update scan set due=9999999999;")
+        q.executescript("update jobs set attempts=5,due=0; update scan set due=9999999999; update near_scan set due=9999999999;")
         status = self.worker()
         self.assertEqual(status['failed'], 1)
         self.assertEqual(status['last_error'], 'hostex_job')

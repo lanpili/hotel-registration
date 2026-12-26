@@ -106,7 +106,7 @@ try {
     query('INSERT INTO bookings(reference,arrival,departure,remarks,created_at,guest_count,request_key,hotel_id,submission_hash,invitation_id) VALUES(:reference,:arrival,:departure,:remarks,:created,:count,:key,:hotel,:hash,:invitation)', ['invitation'=>$invitationId,'hash'=>$submissionHash,'reference'=>$reference,'arrival'=>$arrival,'departure'=>$departure,'remarks'=>$remarks,'created'=>$submittedAt->format('c'),'count'=>$guestCount,'key'=>$requestKey,'hotel'=>(int)$hotel['id']]);
     $bookingId=$db->lastInsertRowID();
     foreach($valid as $index=>$guest)store_uploads($uploads[$index],save_roster_guest($bookingId,$guest),$saved,(int)$hotel['id']);
-    $event=$isDemo?null:integration_emit('registration.created',(int)$bookingId);
+    if(!$isDemo)integration_emit('registration.created',(int)$bookingId);
     $party=party_result($invitation);
     $db->exec('COMMIT');$transaction=false;
 }catch(Throwable $error){
@@ -124,9 +124,4 @@ try {
     exit;
 }
 
-// Never let dispatch errors enter the rollback/upload cleanup path.
-if($event!==null){
-    require_once __DIR__.'/delivery.php';
-    delivery_on_commit($event);
-}
 echo json_encode(['ok'=>true,'reference'=>$reference]+$party);
