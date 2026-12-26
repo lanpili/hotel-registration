@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "3.7.1",
+    "version": "3.7.2",
     "min_php": "8.1.34",
-    "size": 169312,
-    "sha256": "1bfaa6512f3c88044a260b97ad4a4118d589722605c1d4e757fb17bcc190ed53",
+    "size": 173126,
+    "sha256": "da18bfaf6c6a46048bbdcf876cfbc5a5d40ea7e1536c3f7094548b6056caf599",
     "notes": {
-        "zh": "修复 Hostex 查询日期跨度过大导致已有订单无法补齐的问题。分段核对，新增立即同步、同步计数和错误提示，首次配置自动建议公开根网址。登记库仍为结构 4。升级前请备份；已启用的对接可写入真实订单的专属链接，请先核对映射并保留原消息模板。",
-        "ja": "Hostex の検索期間を分割し、既存予約の同期エラーを修正。手動同期、処理件数とエラー表示、公開 URL の初期入力を追加。DB 構造は 4 のままです。更新前にバックアップを作成してください。有効な連携は実際の予約にリンクを書き込むため、施設の対応を確認し、検証までは従来のメッセージを維持してください。",
-        "en": "Split Hostex searches into shorter date ranges for existing reservations. Added manual sync, counts, error details and a suggested public base URL. Registration schema stays at 4. Back up first. Enabled integrations can write links to real stays; check mappings and keep existing message templates until verified."
+        "zh": "新增可选 Hostex 订单号只读直连，默认关闭，保留随机码模式。订单号不是保密凭证，启用前请验证模板替换。新旧正式专属链接均于订单退房日日本时间 11:00 失效。更新前请备份。",
+        "ja": "Hostex 予約番号による読み取り専用の直接照会を追加（初期状態は無効）。予約番号は秘密情報ではありません。テンプレートを検証してください。既存を含む本番の予約別リンクはチェックアウト日11時（日本時間）に失効します。更新前にバックアップしてください。",
+        "en": "Optional read-only Hostex reservation lookup, off by default. Reservation codes are not secrets. Verify template substitution first. New and existing live stay links expire at 11:00 JST on checkout day. Back up before upgrading."
     }
 }
