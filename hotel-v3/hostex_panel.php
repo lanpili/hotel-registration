@@ -44,6 +44,12 @@ function hx_admin_action(string $action): void {
     if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('hostex_busy');
     try {
         $c=hx_config();
+        if ($c['direct']) {
+            if ($action!=='hostex_disable') throw new RuntimeException('hostex_disable_first');
+            $c['direct']=false;
+            hx_store($c);
+            return;
+        }
         if ($action==='hostex_disable') {
             // Fail closed locally even if Hostex is unavailable. Retain ID to retry deletion.
             $c['enabled']=false;
@@ -68,6 +74,13 @@ function hx_admin_action(string $action): void {
                 break;
             case 'hostex_map':
                 $c['mapping']=hx_validate_mapping($_POST['mapping'],$c['properties']);
+                break;
+            case 'hostex_direct':
+                if (!$c['mapping']) throw new RuntimeException('hostex_empty');
+                $c['base_url']=hx_base_url($c['base_url']);
+                $c['properties']=hx_properties($c['token']);
+                if (!hx_validate_mapping($c['mapping'],$c['properties'])) throw new RuntimeException('hostex_empty');
+                $c['direct']=true;
                 break;
             case 'hostex_enable':
                 if (!hx_validate_mapping($c['mapping'],$c['properties'])) throw new RuntimeException('hostex_empty');
@@ -138,9 +151,9 @@ function hostex_panel(): void {
         return;
     }
     $active=hx_active_hotels();
-    $locked=$c['enabled'] || $c['webhook_id'];
+    $locked=$c['direct'] || $c['enabled'] || $c['webhook_id'];
     ?>
-    <section class="card"><h3>Hostex · <?= $c['enabled']?$tr('已启用','有効','Enabled'):$tr('已停用','無効','Disabled') ?></h3>
+    <section class="card"><h3>Hostex · <?= $c['direct']?$tr('订单号直连已启用','予約番号リンク有効','Reservation code links enabled'):($c['enabled']?$tr('随机链接同步已启用','ランダムリンク同期が有効','Random link sync enabled'):$tr('已停用','無効','Disabled')) ?></h3>
     <?php if (isset($_SESSION['hx_error'])): ?>
     <p role="alert"><?= $tr(...$_SESSION['hx_error']) ?></p>
     <?php unset($_SESSION['hx_error']); endif; ?>
@@ -168,7 +181,7 @@ function hostex_panel(): void {
     <button name="action" value="hostex_save"><?= $tr('保存并获取房源','保存して物件を取得','Save and fetch properties') ?></button>
     <?php endif; ?>
     <button class="secondary" name="action" value="hostex_test" formnovalidate><?= $tr('测试连接（只读）','接続テスト（読み取りのみ）','Test connection (read only)') ?></button></form>
-    <?php if ($c['base_url']): ?><p>Webhook: <code><?= e($c['base_url']) ?>hostex_webhook.php</code></p><?php endif; ?>
+    <?php if (!$c['direct'] && $c['base_url']): ?><p>Webhook: <code><?= e($c['base_url']) ?>hostex_webhook.php</code></p><?php endif; ?>
     <?php if ($c['properties']): ?>
     <?= $form ?><h4><?= $tr('房源 → 酒店','物件 → ホテル','Property → Hotel') ?></h4>
     <?php foreach ($c['properties'] as $id=>$title): $selected=$c['mapping'][$id]??0; ?>
@@ -182,9 +195,21 @@ function hostex_panel(): void {
     <?php endif; ?>
     <?php if ($locked || $c['mapping']): ?>
     <?= $form ?>
-    <?php if ($locked): ?>
+    <?php if ($c['direct'] || !$locked): ?>
+    <p class="help"><?= $tr(
+        '订单号不是密钥，知道或猜到订单号的人可能打开登记页。直连依赖 Hostex API 实时查询，退房日日本时间 11:00 失效。尚未验证 Hostex 是否会替换模板变量，请先试发并核对实际链接。',
+        '予約番号は秘密鍵ではありません。番号を知っている人や推測した人も登録画面を開ける可能性があります。毎回 Hostex API への照会が必要で、チェックアウト日の日本時間 11:00 に失効します。変数の置換は未確認です。テスト送信して実際のリンクを確認してください。',
+        'Reservation codes are not secret. Anyone who knows or guesses a code may open the registration page. Direct links require a live Hostex API lookup and expire at 11:00 JST on checkout day. Template substitution is unverified. Send a test message and check the resulting link first.'
+    ) ?></p>
+    <?php endif; ?>
+    <?php if ($c['direct']): ?>
+    <label><?= $tr('复制消息模板链接','メッセージ用リンクをコピー','Copy this link into your message template') ?>
+    <input type="text" readonly value="<?= e($c['base_url']) ?>?o={{reservation_code}}"></label>
+    <button name="action" value="hostex_disable"><?= $tr('停用订单号直连','予約番号リンクを無効にする','Disable reservation code links') ?></button>
+    <?php elseif ($locked): ?>
     <button name="action" value="hostex_disable"><?= $c['enabled']?$tr('停用并删除本系统创建的 Webhook','無効化して本システムの Webhook を削除','Disable and remove this installation’s webhook'):$tr('重试删除 Webhook','Webhook 削除を再試行','Retry webhook removal') ?></button>
     <?php else: ?>
+    <button name="action" value="hostex_direct"><?= $tr('启用订单号直连（只读）','予約番号リンクを有効にする（読み取り専用）','Enable reservation code links (read only)') ?></button>
     <button name="action" value="hostex_enable"><?= $tr('启用已保存的映射并创建 Webhook','保存済みの対応で有効化し Webhook を作成','Enable saved mappings and create webhook') ?></button>
     <?php endif; ?></form>
     <?php endif; ?></section>

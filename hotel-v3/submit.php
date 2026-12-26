@@ -25,11 +25,11 @@ try {
     $requestKey=input($_POST,'reference',32);
     $issuedAtValue=input($_POST,'form_issued_at',12);
     $signature=input($_POST,'form_signature',64);
-    if(!ctype_digit($issuedAtValue)||!valid_registration_form_token($requestKey,(int)$hotel['id'],(int)$issuedAtValue,$signature,null,$invitation))throw new RuntimeException(t('页面已失效，请刷新后重试。'));
+    if(!ctype_digit($issuedAtValue)||!valid_registration_form_token($requestKey,(int)$hotel['id'],(int)$issuedAtValue,$signature,null,$invitation,$isDirect?$linkCode:null))throw new RuntimeException(t('页面已失效，请刷新后重试。'));
     $invitationId=$invitation['id']??null;
     $existing=registration_by_key($requestKey);
     if(($_POST['action']??'')==='status'){
-        $allowed=['hotel','lang','reference','form_signature','form_issued_at','action',$isDemo?'demo':'r'];
+        $allowed=['hotel','lang','reference','form_signature','form_issued_at','action',$linkKey];
         if($_FILES || array_diff(array_keys($_POST),$allowed) ||
            ($existing && ($existing['invitation_id']!==$invitationId || $existing['hotel_id']!==(int)$hotel['id'] || $existing['deleted_at']!==null))){
             throw new RuntimeException(t('页面已失效，请刷新后重试。'));
@@ -75,7 +75,7 @@ try {
     $db->exec('BEGIN IMMEDIATE');$transaction=true;
     // Validation and uploads may outlive a cancellation or reservation change.
     if($invitation){
-        $fresh=invitation_resolve($isDemo?basename(PRIVATE_DIR):$_POST['r']);
+        $fresh=invitation_resolve($invitation['token']);
         if(!$fresh || $fresh['id']!==$invitationId || $fresh['hotel_id']!==$hotel['id'] ||
            $fresh['revision']!==$invitation['revision']){
             http_response_code(410);

@@ -109,7 +109,7 @@ function hx_invite(int $hotel, string $stay, array $order): ?string {
             $arrival = hx_date($order['check_in_date']??null);
             $departure = hx_date($order['check_out_date']??null);
             $count = $order['number_of_guests']??null;
-            $expires = strtotime($departure.' +1 day');
+            $expires = invitation_checkout($departure);
             if ($arrival >= $departure || !is_int($count) || $count<1 || $count>10000) throw new RuntimeException();
             if ($expires<=time()) {
                 $db->exec('COMMIT');
@@ -180,7 +180,7 @@ function hx_sync_job(array $job, array $config): void {
     $token = hx_invite($hotel,$stay,$order);
     if (!$token) return;
     if ($order['status']==='accepted') {
-        $expires = strtotime($order['check_out_date'].' +1 day');
+        $expires = invitation_checkout($order['check_out_date']);
         hx_exec('INSERT OR REPLACE INTO managed VALUES(:stay,:reservation,:hotel,:expires)',
             compact('stay','reservation','hotel','expires'));
     }

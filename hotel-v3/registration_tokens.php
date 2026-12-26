@@ -19,17 +19,18 @@ function registration_token_secret(): string {
     }
 }
 
-function registration_form_signature(string $reference,int $hotelId,int $issuedAt,?array $invitation=null): string {
+function registration_form_signature(string $reference,int $hotelId,int $issuedAt,?array $invitation=null,?string $directCode=null): string {
     $payload=APP_APPLICATION."\nregistration\n".$reference."\n".$hotelId."\n".$issuedAt;
     if($invitation!==null)$payload.="\ninvitation\n".$invitation['id']."\n".$invitation['revision'];
+    if($directCode!==null)$payload.="\ndirect\n".$directCode;
     return hash_hmac('sha256',$payload,registration_token_secret());
 }
 
-function valid_registration_form_token(string $reference,int $hotelId,int $issuedAt,string $signature,?int $now=null,?array $invitation=null): bool {
+function valid_registration_form_token(string $reference,int $hotelId,int $issuedAt,string $signature,?int $now=null,?array $invitation=null,?string $directCode=null): bool {
     if($hotelId<1||!preg_match('/\A[A-F0-9]{32}\z/',$reference)||!preg_match('/\A[a-f0-9]{64}\z/',$signature))return false;
     $now??=time();
     if($issuedAt<1||$issuedAt>$now+300||$issuedAt<$now-86400)return false;
-    return hash_equals(registration_form_signature($reference,$hotelId,$issuedAt,$invitation),$signature);
+    return hash_equals(registration_form_signature($reference,$hotelId,$issuedAt,$invitation,$directCode),$signature);
 }
 // Only normalized values that are actually persisted enter the fingerprint. Keep file
 // order and guest ownership; never include PHP temporary paths or the UI language.

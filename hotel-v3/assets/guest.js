@@ -310,6 +310,7 @@ async function checkReceipt(){
     try{
         const body=new URLSearchParams({...pending.token,action:'status',hotel:form.elements.hotel.value,lang:form.elements.lang.value});
         if(demoPerson)body.set('demo',form.elements.demo.value);
+        else if(form.elements.o)body.set('o',form.elements.o.value);
         else if(invitationScope)body.set('r',form.elements.r.value);
         const response=await fetch(form.action,{method:'POST',body});
         const result=await response.json();

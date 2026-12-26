@@ -120,7 +120,7 @@ if ($action === 'upsert') {
         invitation_fail(400, 'invalid_stay');
     }
     if ($row && $count < invitation_progress((int)$row['id'])) invitation_fail(409, 'below_registered_count');
-    $expires = strtotime($departure.' +1 day');
+    $expires = invitation_checkout($departure);
     if ($expires <= time()) invitation_fail(400, 'stay_expired');
     $stay = compact('arrival','departure','count','expires');
     if (!$row) {
@@ -140,6 +140,7 @@ if ($action === 'upsert') {
 if ($write) $row = invitation_query($lookup, $key)->fetchArray(SQLITE3_ASSOC);
 $data = array_intersect_key($row, array_flip(['id','arrival','departure','guest_count','status','revision','expires_at']));
 $data['progress'] = invitation_progress($row['id']);
+$data['expires_at']=min($data['expires_at'],invitation_checkout($data['departure']));
 if ($data['status'] === 'active' && $data['expires_at'] <= time()) $data['status'] = 'expired';
 if ($action === 'upsert' && $data['status'] === 'active') $data['url'] = invitation_url($row['token']);
 $db->exec('COMMIT');

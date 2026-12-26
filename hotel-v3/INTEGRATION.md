@@ -1,4 +1,12 @@
-# 登记对接 v3.7.1
+# 登记对接 v3.7.2
+
+## 可选：订单号直连
+
+默认不启用。保留原随机码方案；直连方式与主动同步互斥。先核实渠道模板是否能正确替换 `?o={{reservation_code}}`（尚未实发验证）。该变量不是 `stay_code`。请保留固定链接作为独立应急入口。若已有随机链接，请在切换前核对已发消息及未完成订单；停用同步后不要指望原链接继续自动更新。
+
+直连只读取 Hostex，仍在本站保存关联与登记进度。配置专用只读令牌，核对房源映射，明确启用后再使用。打开及提交时均要求可查询到唯一、有效、已映射的住宿；查询失败不转为普通表单。无需创建订单 Webhook、写自定义字段或定时同步。登记完成后的通用通知是独立功能。
+
+订单号并非秘密：知悉号码者可能打开页面并占用名额。请关闭含查询参数的访问日志、外部统计及缓存；优先使用随机码。正式专属链接统一以订单退房日日本时间 11:00 为截止，旧链接同样适用，客人编辑登记日期不会延长有效期。虚拟订单仍使用独立的 24 小时期限。
 
 Hostex 首次配置会建议填写当前 HTTPS 安装目录，已保存的网址优先。启用前请核对公网域名及房源映射。订单核对按退房日期分段，每段最多 28 天。启用后的「立即同步」会处理真实订单，并可能写入或更新 Hostex 的 registration_link 字段，不是只读测试。请先备份，保留原消息模板，核实两边订单和链接后再切换。
 
@@ -29,7 +37,7 @@ Hostex 首次配置会建议填写当前 HTTPS 安装目录，已保存的网址
 
 成功 HTTP 200，`success:true`，`data` 包含 `id`、`arrival`、`departure`、`guest_count`、`progress`、`status`、`revision`、`expires_at`（Unix 秒）。仅成功的有效 upsert 返回 `data.url`，为同源根相对路径，例如安装在 `/stay` 时为 `/stay/?r=<16位随机码>`，根目录为 `/?r=<16位随机码>`。用已配置的 HTTPS API 地址作基准解析，例如 `new URL(data.url, apiEndpoint)`，校验同源后私下发送给该订单住客。不要按请求 Host 或转发头拼接。链接是持有即用的凭证。
 
-同一 `(hotel_id,source,order_id)` 重试返回同一链接，初始版本 1；更改日期或人数时版本加一，不改已有登记。东京离店日次日 00:00 自动失效（`expired`），时间流逝和进度变化不增加版本。不能提交已过期的住宿期；改至有效住宿期可恢复原链接。停用房源期间链接不可用。
+同一 `(hotel_id,source,order_id)` 重试返回同一链接，初始版本 1；更改日期或人数时版本加一，不改已有登记。订单退房日当天日本时间 11:00（含整点，适用于既有正式链接） 自动失效（`expired`），时间流逝和进度变化不增加版本。不能提交已过期的住宿期；改至有效住宿期可恢复原链接。停用房源期间链接不可用。
 
 **取消**：同一 POST 地址和双凭证，正文 `{"action":"cancel","hotel_id":1,"source":"ota","order_id":"001"}`。首次取消版本加一，重复取消幂等；`cancelled` 不可恢复，旧请求不能重新激活。重新预订使用新订单标识。
 
@@ -109,6 +117,6 @@ PHP CLI 在 PATH，Python 3.11+ 安装 cryptography 和 requests 后从仓库根
     php hotel-v3/tests/targets.php
     python hotel-v3/tests/run.py
     php tools/build-release-v3.php
-    python tools/test-upgrade.py release/v3/online-v3-3.7.1
+    python tools/test-upgrade.py release/v3/online-v3-3.7.2
 
 run.py 使用临时 SQLite 和 PHP CLI 模拟请求，临时副本替换 DNS 固定地址连接本地 TLS 接收器，提前到期模拟补发。正式服务器路由、实际 CRON 和 Hermes 需另验。后续版本构建后只将 online-v3-X.Y.Z 下的 ZIP 和 latest.json 一次提交到 GitHub updates 分支。main 保存源代码。发布不会自动安装。

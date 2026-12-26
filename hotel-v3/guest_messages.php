@@ -42,3 +42,11 @@ function guest_messages(): array {
     ];
     return array_map(static fn($row)=>guest_text(...$row),$messages);
 }
+function direct_unavailable(string $code): string {
+    return match($code){
+        'zh'=>'暂时无法确认预订，请稍后重试或联系住宿方。',
+        'zh-TW'=>'暫時無法確認預訂，請稍後重試或聯絡住宿方。',
+        'ja'=>'現在ご予約を確認できません。しばらくしてからもう一度お試しいただくか、宿泊施設にお問い合わせください。',
+        'ko'=>'지금은 예약을 확인할 수 없습니다. 잠시 후 다시 시도하거나 숙소에 문의해 주세요.',
+        default=>'We cannot verify your reservation right now. Please try again later or contact your host.'};
+}

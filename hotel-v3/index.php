@@ -4,7 +4,6 @@ require __DIR__ . '/app.php';
 require_once __DIR__ . '/uploads.php';
 require_once __DIR__ . '/guest_messages.php';
 $guestText=guest_messages();
-$linkKey=$isDemo?'demo':'r';
 $submitUrl='submit.php'.($isDemo?'?demo='.$_GET['demo']:'');
 $continueUrl=hotel_url(current_hotel());
 if($invitation){
@@ -13,7 +12,7 @@ if($invitation){
     $total=(int)$invitation['guest_count'];
     $remaining=max(0,$total-$registered);
     $limit=min(10,$remaining);
-    $scope=($isDemo?'sandbox:':'hotel-registration:').current_hotel()['slug'].':'.hash('sha256',$_GET[$linkKey].':'.$invitation['revision']);
+    $scope=($isDirect?'direct:':($isDemo?'sandbox:':'hotel-registration:')).current_hotel()['slug'].':'.hash('sha256',$_GET[$linkKey].':'.$invitation['revision']);
 }
 function guest_static_footer(): never {
     ?>
@@ -70,7 +69,7 @@ head('入住登记');
 <?php guest_static_footer(); endif; endif;
 $reference = strtoupper(bin2hex(random_bytes(16)));
 $formIssuedAt = time();
-$formSignature = registration_form_signature($reference,(int)current_hotel()['id'],$formIssuedAt,$invitation);
+$formSignature = registration_form_signature($reference,(int)current_hotel()['id'],$formIssuedAt,$invitation,$isDirect?$linkCode:null);
 ?>
 <div id="feedback" class="notice error" hidden role="alert"></div>
 <div class="notice" id="draftBox">

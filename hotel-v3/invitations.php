@@ -13,12 +13,20 @@ function invitation_query(string $sql, array $params = []): SQLite3Result {
     return $stmt->execute();
 }
 
-function invitation_resolve(string $token): ?array {
+function invitation_checkout(string $day): int {
+    return (int)strtotime($day.' 11:00:00 Asia/Tokyo');
+}
+function invitation_resolve(string $token, ?int $now=null): ?array {
+    global $isDemo;
+    $now ??= time();
     if (!invitation_token_validity($token)) return null;
     $result = invitation_query("SELECT i.* FROM invitations i JOIN hotels h ON h.id=i.hotel_id
         WHERE i.token=:token AND i.status='active' AND i.expires_at>:now AND h.active=1",
-        ['token'=>$token, 'now'=>time()]);
-    return $result->fetchArray(SQLITE3_ASSOC) ?: null;
+        ['token'=>$token, 'now'=>$now]);
+    $row=$result->fetchArray(SQLITE3_ASSOC);
+    if (!$row) return null;
+    if (empty($isDemo)) $row['expires_at']=min($row['expires_at'],invitation_checkout($row['departure']));
+    return $row['expires_at']>$now?$row:null;
 }
 
 function invitation_progress(int $id): int {

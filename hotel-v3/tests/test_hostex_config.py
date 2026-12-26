@@ -25,7 +25,14 @@ def run_php(script):
 
 def test_private_config():
     run_php(r'''
-    check(hx_config()['enabled']===false);
+    check(hx_config()['enabled']===false && (hx_config()['direct']??null)===false);
+    $legacy=hx_config();unset($legacy['direct']);hx_store($legacy);
+    check(hx_config()['direct']===false);
+    function curl_exec($ch){throw new Exception('unexpected request');}
+    $direct=hx_config();$direct['direct']=true;$direct['token']='mock';hx_store($direct);
+    foreach(['PATCH'=>'reservations/A/custom_fields','POST'=>'webhooks','DELETE'=>'webhooks/1'] as $method=>$path)
+        rejects(fn()=>hx_api($method,$path));
+    hx_store($legacy);
     foreach(['http://good.example','https://bad.example','https://user@good.example','https://good.example/../','https://127.0.0.1','https://good.example/?foo'] as $url)
         rejects(fn()=>hx_base_url($url));
     check(hx_base_url('https://good.example/sub')==='https://good.example/sub/');
@@ -63,6 +70,34 @@ def test_admin():
     foreach(['ja','zh','en'] as $lang){ob_start();hostex_panel();$html=ob_get_clean();check(str_contains($html,'&lt;Sun&gt;')&&!str_contains($html,'abc-test-key')&&!str_contains($html,'once-only'));}
     $fail=true;rejects(fn()=>hostex_admin('hostex_disable'));check(!hx_config()['enabled']&&hx_config()['webhook_id']===47);
     $fail=false;hostex_admin('hostex_disable');check(str_ends_with(end($calls),'/webhooks/47')&&!hx_config()['secret']);
+    ''')
+
+
+def test_direct():
+    run_php(r'''
+    $calls=[];
+    function curl_exec($ch){
+        global $calls,$options;$calls[]=$options[CURLOPT_CUSTOMREQUEST];
+        return '{"error_code":200,"data":{"properties":[{"id":78,"title":"Sun"}]}}';
+    }
+    $_POST=['token'=>'mock-token','base_url'=>'https://good.example/sub'];hostex_admin('hostex_save');
+    rejects(fn()=>hostex_admin('hostex_direct'));
+    $_POST=['mapping'=>[78=>'1']];hostex_admin('hostex_map');$saved=hx_config();
+    foreach([['enabled'=>true],['webhook_id'=>47],['mapping'=>[78=>2]],['token'=>''],['base_url'=>'']] as $bad){
+        hx_store($bad+$saved);rejects(fn()=>hostex_admin('hostex_direct'));check(!hx_config()['direct']);
+    }
+    hx_store($saved);$status=401;rejects(fn()=>hostex_admin('hostex_direct'));check(hx_config()===$saved);
+    $status=200;hostex_admin('hostex_direct');$c=hx_config();check($c['direct']&&!$c['enabled']&&!$c['webhook_id']&&!$c['secret']);
+    hx_api('GET','reservations');check(array_unique($calls)===['GET']);$before=$calls;
+    foreach(['hostex_enable','hostex_sync_now','hostex_save','hostex_map'] as $action)rejects(fn()=>hostex_admin($action));
+    $_SERVER['HTTP_HOST']='fake.example';
+    foreach(['zh'=>'订单号','ja'=>'予約番号','en'=>'Reservation code'] as $lang=>$label){
+        ob_start();hostex_panel();$html=ob_get_clean();
+        foreach([$label,'11:00','API','readonly','https://good.example/sub/?o={{reservation_code}}','hostex_disable'] as $text)check(str_contains($html,$text));
+        foreach(['fake.example','mock-token','hostex_save','hostex_enable','hostex_map','hostex_sync_now','hostex_direct'] as $text)check(!str_contains($html,$text));
+    }
+    check(hx_config()===$c);$status=503;hostex_admin('hostex_disable');check(hx_config()===$saved&&$calls===$before);
+    ob_start();hostex_panel();$html=ob_get_clean();check(str_contains($html,'value="hostex_direct"'));
     ''')
 
 
@@ -116,6 +151,7 @@ def test_manual_sync():
 
 
 if __name__ == '__main__':
+    test_direct()
     test_manual_sync()
     test_api_status()
     test_prefill()

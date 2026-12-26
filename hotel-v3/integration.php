@@ -90,7 +90,7 @@ function integration_invitation(array $b,bool $detail=false):?array {
     $info=['id'=>(int)$row['id'],'registered'=>(int)$row['registered'],'expected'=>(int)$row['guest_count'],
         'dates_changed'=>substr($b['arrival'],0,10)!==$row['arrival']||substr($b['departure'],0,10)!==$row['departure']];
     if($detail){
-        if($row['status']==='active' && $row['expires_at']<=time())$row['status']='expired';
+        if($row['status']==='active' && min($row['expires_at'],(int)strtotime($row['departure'].' 11:00:00 Asia/Tokyo'))<=time())$row['status']='expired';
         $info+=['source'=>$row['source'],'order_id'=>$row['order_id'],'status'=>$row['status']];
     }
     return $info;

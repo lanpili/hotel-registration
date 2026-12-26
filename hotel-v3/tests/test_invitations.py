@@ -57,7 +57,7 @@ class Invitations(unittest.TestCase):
                          ('2030-01-02','2030-01-03','2030-01-01'))
         self.assertEqual(self.db.execute('SELECT count(*) FROM integration_outbox').fetchone()[0], 0)
         self.assertIsNone(self.db.execute('SELECT invitation_id FROM bookings').fetchone()[0])
-        self.assertEqual(self.php("require 'version.php'; echo APP_VERSION, ':', APP_SCHEMA_VERSION;"), '3.7.1:4')
+        self.assertEqual(self.php("require 'version.php'; echo APP_VERSION, ':', APP_SCHEMA_VERSION;"), '3.7.2:4')
 
     def test_invalid_legacy_correction(self):
         self.fixture(3)
@@ -150,6 +150,9 @@ class Invitations(unittest.TestCase):
         self.request(dict(self.order,hotel_id=2),403)
         self.request(dict(self.order,arrival='2099-02-30'),400)
         first = self.request(self.order)
+        cutoff=int(self.php("echo strtotime('2099-01-03 11:00:00 Asia/Tokyo');"))
+        self.assertEqual(first['expires_at'],cutoff)
+        self.assertEqual(self.php(f"require 'invitations.php'; $db=new SQLite3('private/hotel.sqlite');$t=$db->querySingle('select token from invitations');$db->exec('update invitations set expires_at=expires_at+46800');foreach([{cutoff}-1,{cutoff},{cutoff}+1] as $now)echo (int)(invitation_resolve($t,$now)!==null);"),'100')
         self.assertRegex(first['url'],r'^/stay/\?r=[a-zA-Z0-9_-]{16}$')
         self.assertEqual(first,self.request(self.order))
         token = first['url'].split('=')[1]

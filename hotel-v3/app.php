@@ -8,7 +8,9 @@ require_once __DIR__ . '/hotel_map.php';
 date_default_timezone_set('Asia/Tokyo');
 require_once __DIR__.'/invitations.php';
 $scriptName=defined('GUEST_ENTRY')?GUEST_ENTRY:basename((string)($_SERVER['SCRIPT_NAME']??''));
-$isDemo=(array_key_exists('demo',$_GET)||array_key_exists('demo',$_POST))
+$isDirect=(array_key_exists('o',$_GET)||array_key_exists('o',$_POST))
+    &&in_array($scriptName,['index.php','index','submit.php','submit'],true);
+$isDemo=!$isDirect&&(array_key_exists('demo',$_GET)||array_key_exists('demo',$_POST))
     &&in_array($scriptName,['index.php','index','submit.php','submit'],true);
 if($isDemo)require_once __DIR__.'/sandbox.php';
 if(!defined('REG_API')&&!$isDemo){
@@ -88,29 +90,52 @@ $hotelId=(int)($_GET['hotel_id']??$_POST['hotel_id']??($adminContext?($_SESSION[
 $defaultHotelId=(int)setting('default_hotel_id');
 $currentHotel=$slug!==''?(rows('SELECT * FROM hotels WHERE slug=:slug',['slug'=>$slug])[0]??null):($hotelId? (rows('SELECT * FROM hotels WHERE id=:id',['id'=>$hotelId])[0]??null):($adminContext?null:(rows('SELECT * FROM hotels WHERE id=:id',['id'=>$defaultHotelId])[0]??null)));
 $invitation=null;
-$hasInvitation=$isDemo||array_key_exists('r',$_GET)||array_key_exists('r',$_POST);
+$linkKey=$isDirect?'o':($isDemo?'demo':'r');
+$hasInvitation=$isDirect||$isDemo||array_key_exists('r',$_GET)||array_key_exists('r',$_POST);
 if($hasInvitation&&in_array($scriptName,['index.php','index','submit.php','submit'],true)){
     header('Referrer-Policy: no-referrer');
     header('X-Robots-Tag: noindex, nofollow, noarchive');
     header('Cache-Control: private, no-store');
     $isSubmission=in_array($scriptName,['submit.php','submit'],true);
-    $linkCode=$isDemo?basename(PRIVATE_DIR):($isSubmission?($_POST['r']??null):($_GET['r']??null));
-    if(is_string($linkCode)&&$linkCode!==''&&!array_key_exists('hotel',$_GET)&&!array_key_exists('hotel_id',$_GET)
+    $linkCode=$isDemo?basename(PRIVATE_DIR):($isSubmission?($_POST[$linkKey]??null):($_GET[$linkKey]??null));
+    $serviceFailed=false;
+    if($isDirect){
+        // PHP collapses repeated query keys. Do not resolve an ambiguous link.
+        $directKeys=0;
+        foreach(explode('&',$_SERVER['QUERY_STRING']??'') as $part){
+            $key=urldecode(explode('=',$part,2)[0]);
+            if($key==='o'||str_starts_with($key,'o['))$directKeys++;
+        }
+        $conflict=$directKeys!==($isSubmission?0:1) || array_intersect_key($_GET+$_POST,['r'=>true,'demo'=>true,'hotel_id'=>true])
+            || isset($_GET['hotel']) || isset($_FILES['o'])
+            || ($isSubmission?isset($_GET['o']):($_POST!==[] || ($_SERVER['REQUEST_METHOD']??'')==='POST'));
+        if(!$conflict && is_string($linkCode) && $linkCode!==''){
+            try{
+                if(!is_file(__DIR__.'/hostex_direct.php'))throw new RuntimeException();
+                require_once __DIR__.'/hostex_direct.php';
+                $invitation=hx_direct_resolve($linkCode);
+            }catch(Throwable $error){
+                $serviceFailed=true;
+            }
+        }
+    }elseif(is_string($linkCode)&&$linkCode!==''&&!array_key_exists('hotel',$_GET)&&!array_key_exists('hotel_id',$_GET)
         &&!array_key_exists('hotel_id',$_POST)&&!($isSubmission&&array_key_exists('r',$_GET))){
         $invitation=invitation_resolve($linkCode);
     }
     $currentHotel=$invitation?rows('SELECT * FROM hotels WHERE id=:id AND active=1',['id'=>(int)$invitation['hotel_id']])[0]??null:null;
+    if($isDirect && $currentHotel)$currentHotel['map_embed']=''; // No third-party loads on direct links.
     if(!$currentHotel){
         if($isDemo)sandbox_invalid();
         require_once __DIR__.'/languages.php';
         $code=guest_language_code($_POST['lang']??null)??guest_language_code($isDemo?null:($_COOKIE['hotel_guest_lang']??null))
             ??guest_language_code($_GET['lang']??null)??guest_browser_language($_SERVER['HTTP_ACCEPT_LANGUAGE']??'');
-        $text=match($code){
+        require_once __DIR__.'/guest_messages.php';
+        $text=$serviceFailed?direct_unavailable($code):match($code){
             'zh'=>'登记链接已失效，请联系住宿方。','zh-TW'=>'登記連結已失效，請聯絡住宿方。',
             'ja'=>'この登録リンクは無効です。宿泊施設にお問い合わせください。',
             'ko'=>'등록 링크가 유효하지 않습니다. 숙소에 문의해 주세요.',
             default=>'This registration link is no longer valid. Please contact your host.'};
-        http_response_code(410);
+        http_response_code($serviceFailed?503:410);
         header('Content-Language: '.($code==='zh'?'zh-CN':$code));
         if($isSubmission){header('Content-Type: application/json; charset=utf-8');exit(json_encode(['ok'=>false,'error'=>$text],JSON_UNESCAPED_UNICODE));}
         exit('<!doctype html><html lang="'.e($code).'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.e($text).'</title><main style="font:18px/1.6 system-ui;padding:8vw">'.e($text).'</main></html>');

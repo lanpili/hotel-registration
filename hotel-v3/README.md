@@ -1,10 +1,10 @@
 # Hotel Registration V3
 
-Current version: **3.7.1**. V3 is an independent, fresh installation. It does not import an existing application's database or records.
+Current version: **3.7.2**. V3 is an independent, fresh installation. It does not import an existing application's database or records.
 
 ## 从 3.1.8 / 3.5.0 / 3.5.1 / 3.6.0 / 3.7.0 升级与验收
 
-3.7.1 仍使用数据库结构 4。从 3.6.0 直接升级无需迁移，原订单链接和登记关联保留。更早版本按下列步骤迁移。
+3.7.2 仍使用数据库结构 4。从 3.6.0 直接升级无需迁移，原订单链接和登记关联保留。更早版本按下列步骤迁移。
 
 1. 安排维护时段，暂停外部写入及队列任务。确认有数据库快照、附件和升级临时文件所需空间。保留网站目录、完整数据库、`private` 及站外对接密钥的受保护副本。旧版生成 ZIP 成功不等于可恢复：先在隔离副本演练，不要在正式网站试恢复。
 2. 管理后台 → 系统更新（新版在系统设置中） → 检查更新。确认版本、备份和恢复密钥后再安装。程序更新不会更改对接密钥或重发历史事件。仅结构 2 或 3 的旧库在首次请求时先保存迁移前 SQLite 快照，再从结构 2 或 3 逐步迁移至 4。数据库迁移失败时停止写入并查日志。
