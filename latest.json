@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "3.5.0",
+    "version": "3.5.1",
     "min_php": "8.1.34",
-    "size": 155109,
-    "sha256": "6d772df154b86377a0ca8dd5fccc046295f76373f63afea4dbaaef2f1bb65714",
+    "size": 146866,
+    "sha256": "3d1442b1a54d1e5096a818f3f3b874e372c76ccf3128687bffd162997adcc05a",
     "notes": {
-        "zh": "整合 3.1.9 至 3.5.0：修复清除草稿、重复提交和日期筛选；新增手机概览、五语登记、订单快照核对、月报 Excel、备份预检、操作日志与投递监控。重要：本次将数据库升级到结构 3。请先完整备份并验证可恢复，安排停写后升级。迁移后不能只回退程序，需配套恢复原数据库和附件。订单同步需另行配置，不会自动联系客人。",
-        "ja": "下書き消去・再送・日付検索を改善。スマートフォン向け概要、5言語登録、予約照合、月報Excel、バックアップ確認、操作履歴と配信監視を追加。DB構造を3に更新します。書き込み停止と復元可能な完全バックアップが必要です。移行後の切り戻しには旧DBと添付も必要です。予約取込は別途設定してください。",
-        "en": "Includes the 3.1.9–3.5.0 work: draft and retry fixes, date filters, mobile dashboard, five guest languages, optional reservation reconciliation, monthly Excel, backup checks, audit and delivery monitoring. Schema 3 migration: pause writes and verify a full backup first. Code-only rollback after migration is not supported. No automatic guest messaging."
+        "zh": "登录直接进入登记记录，简化为登记、名簿、月报、酒店和设置五项。移除经营概览、订单核对及导入；旧快照不主动删除，如已安排导入任务请停用。客人登记页自动匹配五种语言，手动选择优先。各酒店链接保持不变。3.5.0 数据库结构不变；3.1.8 升级会迁移至结构 3，请先停写并核验备份。",
+        "ja": "ログイン後は登録一覧を表示し、メニューを5項目に整理。営業概要・予約照合・予約データ取込を廃止しました。既存データは削除しません。取込ジョブは停止してください。宿泊者画面はブラウザーに応じて5言語を自動選択し、手動選択を優先。施設別URLに変更はありません。3.5.0からはDB変更なし。3.1.8からは構造3へ移行します。更新前に書き込みを停止し、バックアップを確認してください。",
+        "en": "Open registrations on sign-in with five main sections. Retire the operations overview, order matching and imports. Existing snapshots are left untouched; disable any scheduled import jobs. Guest forms match five browser languages, with manual selection taking priority. Property links are unchanged. No schema change from 3.5.0. Updates from 3.1.8 migrate to schema 3. Pause writes and verify backups first."
     }
 }
