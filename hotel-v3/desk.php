@@ -25,15 +25,15 @@ function desk_date_filter(string $start,string $end,string $mode,array &$params)
     $params['d1']=$start.'T00:00';
     $params['d2']=$end.'T23:59';
     return match($mode){
-        'arrival'=>' AND b.arrival BETWEEN :d1 AND :d2',
-        'departure'=>' AND b.departure BETWEEN :d1 AND :d2',
+        'arrival'=>' AND b.stay_in BETWEEN :d1 AND :d2',
+        'departure'=>' AND b.stay_out BETWEEN :d1 AND :d2',
         'stay'=>desk_overnight($params,$start),
-        default=>' AND b.arrival<=:d2 AND b.departure>=:d1',
+        default=>' AND b.stay_in<=:d2 AND b.stay_out>=:d1',
     };
 }
 function desk_overnight(array &$params,string $day): string {
     $params['d1']=$day.'T23:59';
-    return ' AND b.arrival<=:d2 AND b.departure>:d1 AND substr(b.arrival,1,10)<substr(b.departure,1,10)';
+    return ' AND b.stay_in<=:d2 AND b.stay_out>:d1 AND substr(b.stay_in,1,10)<substr(b.stay_out,1,10)';
 }
 function desk_filters(array $filters,int $count,string $hotelName): void {
     $deleted=$filters['view']==='deleted';
@@ -155,11 +155,11 @@ function desk_flag_sql(string $flag):string {
     // Same hotel + dates + a shared name is a review hint, never an automatic merge.
     return match($flag){
         'missing'=>$missing,'ready'=>"NOT $missing",
-        'duplicate'=>"EXISTS(SELECT 1 FROM bookings other JOIN guests x ON x.booking_id=other.id
+        'duplicate'=>"EXISTS(SELECT 1 FROM ".roster_bookings_sql()." other JOIN guests x ON x.booking_id=other.id
             JOIN guests y ON y.booking_id=b.id AND lower(trim(x.name))=lower(trim(y.name))
             WHERE other.hotel_id=b.hotel_id AND other.deleted_at IS NULL AND other.id<>b.id
-            AND other.arrival BETWEEN substr(b.arrival,1,10)||'T00:00' AND substr(b.arrival,1,10)||'T23:59'
-            AND substr(other.departure,1,10)=substr(b.departure,1,10) AND trim(x.name)<>'')",
+            AND other.stay_in BETWEEN substr(b.stay_in,1,10)||'T00:00' AND substr(b.stay_in,1,10)||'T23:59'
+            AND substr(other.stay_out,1,10)=substr(b.stay_out,1,10) AND trim(x.name)<>'')",
         default=>'1',
     };
 }
@@ -205,4 +205,22 @@ function desk_queue(): void {
     <label class="field"><?= desk_text('成功记录自动清理（天）','配信済み履歴の自動削除（日）','Delete delivered rows after (days)') ?>
     <select name="retention"><?php $retention=(int)setting('integration_retention'); foreach([0,30,90,180,365] as $days): ?><option value="<?= $days ?>" <?= $retention===$days?'selected':'' ?>><?= $days?:desk_text('不清理','削除しない','Keep all') ?></option><?php endforeach; ?></select></label>
     <button><?= e(t('保存')) ?></button></form><?php
+}
+// Call under BEGIN IMMEDIATE, after re-reading both the booking and its property.
+function desk_check_capacity(array $booking,int $count,int $hotel): void {
+    if(empty($booking['invitation_id']))return;
+    if($hotel!==(int)$booking['hotel_id'])throw new RuntimeException(desk_text(
+        '关联订单的登记不能转移到其他房源。','予約に紐づく登録は別の施設に移動できません。','A linked registration cannot move to another property.'));
+    $link=integration_invitation($booking,true);
+    $current=$booking['deleted_at']===null?(int)$booking['guest_count']:0;
+    if($link['registered']-$current+$count>$link['expected'])throw new RuntimeException(desk_text(
+        '登记总人数不能超过订单人数。','登録人数が予約人数を超えます。','Registrations would exceed the reservation headcount.'));
+}
+
+function desk_has_invitations(int $hotel): bool {
+    return (bool)rows('SELECT 1 FROM invitations WHERE hotel_id=:hotel LIMIT 1',compact('hotel'));
+}
+
+function desk_invitation_history(): string {
+    return desk_text('此房源已有邀请，请停用以保留历史记录。','招待履歴があるため、削除せず無効にしてください。','This property has invitations. Deactivate it to preserve its history.');
 }

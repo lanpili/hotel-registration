@@ -1,13 +1,13 @@
 # Hotel Registration V3
 
-Current version: **3.5.1**. V3 is an independent, fresh installation. It does not import an existing application's database or records.
+Current version: **3.6.0**. V3 is an independent, fresh installation. It does not import an existing application's database or records.
 
-## 从 3.1.8 / 3.5.0 升级与验收
+## 从 3.1.8 / 3.5.0 / 3.5.1 升级与验收
 
-3.5.1 可从 3.1.8 或 3.5.0 直接升级。3.5.0 已经是数据库结构 3，无需再次迁移。
+3.6.0 使用数据库结构 4，支持从 3.1.8、3.5.0 和 3.5.1 直接升级。
 
 1. 安排维护时段，暂停外部写入及队列任务。确认有数据库快照、附件和升级临时文件所需空间。保留网站目录、完整数据库、`private` 及站外对接密钥的受保护副本。旧版生成 ZIP 成功不等于可恢复：先在隔离副本演练，不要在正式网站试恢复。
-2. 管理后台 → 系统更新（新版在系统设置中） → 检查更新。确认版本、备份和恢复密钥后再安装。程序更新不会更改对接密钥或重发历史事件。从 3.1.8 升级时，首次请求先保存迁移前 SQLite 快照，再执行结构 2 → 3。数据库迁移失败时停止写入并查日志。
+2. 管理后台 → 系统更新（新版在系统设置中） → 检查更新。确认版本、备份和恢复密钥后再安装。程序更新不会更改对接密钥或重发历史事件。首次请求先保存迁移前 SQLite 快照，再从结构 2 或 3 逐步迁移至 4。数据库迁移失败时停止写入并查日志。
 3. 检查各酒店记录、原附件、管理员日志、月报及已配置的 Webhook，再恢复服务。**回退**时停写，保留新库和新附件；配套恢复旧程序、旧数据库和同期附件，单独核对迁移后的新增记录。`recovery.php` 只回退程序。网站搬迁或整库恢复不同于更新，恢复后应重配外部授权并重新对账。
 4. 不再接收订单快照。如曾自行配置计划任务，请先停止调用 `orders_import.php`。更新器覆盖三个旧入口并停用其功能，不删除历史私有快照、登记、附件和操作日志。订单匹配与提醒由外部系统负责。
 
@@ -18,11 +18,19 @@ Current version: **3.5.1**. V3 is an independent, fresh installation. It does no
 - 「系统设置」包含系统名称、备份、更新、外部系统对接、操作日志、密码与退出。日志记录管理员、时间、动作和内部 ID；不记录住客正文、证件、搜索词、令牌或密码。下载日志表示请求，不代表文件已保存。日志保存在当前数据库，不因恢复旧备份覆盖。
 - 月报用于辅助申报；登记组数、实际住客、订单有不同口径。正式提交前仍需核对跨月、分开登记、取消、重复和实际住宿情况。
 
+## 订单专属登记（可选）
+
+- 线下预约沿用酒店原链接。专属链接只由外部系统经授权调用 `invitation_api.php` 创建，不增加操作菜单、导入或手工生成按钮。签发和变更接口见仓库 `INTEGRATION.md`。本程序不自动接入第三方平台，也不发送客人消息。
+- `?r=…` 在原安装目录打开，不需要第三方短网址服务。网站目录应以 `index.php` 为默认页。通过 HTTPS 分发给对应同组住客，不要公开、在统计工具中收集或在日志中保留完整查询串。持有链接的人员可以登记，链接本身不是身份认证。禁止缓存登记页及提交响应。
+- 自动选择酒店、预填订单日期和人数。客人可以修改日期、分次提交同行人；不回写原订单。请勿重复填写已经登记的人。登记进度表示已登记人数，不证明所有人的身份已经核验或已到店。
+- 住宿日期在登记、名簿和月报中只展示一套；申报前请修正变更、排除取消和未入住的登记。停用链接并不等于删除登记。名簿和统计以有效登记为依据，不代表渠道订单总量。
+- 专属登记的 Webhook 另含 `data.invitation`，仅包含内部关联编号 `id`、人数 `registered`、订单人数 `expected` 和日期差异 `dates_changed`。未关联登记不加该字段。授权查询登记详情可另取 `source`、`order_id` 和 `status`，不返回邀请凭证。`arrival_at`、`departure_at` 表示登记日期时间，不作为已到店或已退房的证明。外部系统应按登记编号回查后处理，不要因为日期变化丢弃关联。
+
 ## 住客语言与链接
 
 每家酒店继续使用固定链接，默认店为 `index.php`，其他店为 `index.php?hotel=<slug>`。无需导入订单或创建不同语言的链接。按以下优先级选择语言：手动选择（同一站点目录的浏览器 Cookie，180 天，仅语言码）→ `lang` 参数 → 浏览器 `Accept-Language` 中权重最高的受支持语言 → 英语。支持简中、繁中、日语、英语、韩语。`zh-Hant`、港澳台默认繁中，`zh-Hans` 优先简中。后台语言独立，发送登记时使用表单显示语言。
 
-切换前会尝试保存已编辑的文字草稿。未选择暂存证件时，请按提示重新选择附件；不要在共用设备勾选证件暂存。浏览器禁用 Cookie 后不保证记住选择。
+普通链接切换前会尝试保存已编辑的文字草稿。专属链接不暂存个人资料或证件，仅在当前标签页暂存待核实的回执凭据。数据库恢复后原专属链接失效，请重新核实订单并分发新链接。未选择暂存证件时，请按提示重新选择附件；不要在共用设备勾选证件暂存。浏览器禁用 Cookie 后不保证记住选择。
 ## Local use
 
 The V3 application, database, and uploaded documents are stored under hotel-v3/private. First startup creates only the V3 schema and no hotel. Set the first administrator, then add the first hotel in Hotel management.
@@ -35,7 +43,7 @@ The deployment ZIP has a top-level hotel-v3/ directory. Put that directory at th
 
 ## V3 database upgrades
 
-The application version and V3 database schema version are separate. The current schema is version **3**. Version 3 adds a nullable submission fingerprint, an independent administrator activity log and report indexes. Existing registrations are not resubmitted. Release 3.1.0 added opt-in external integration tables through a forward-only, transactional migration. It does not backfill or transmit historical registration events.
+The application version and V3 database schema version are separate. The current schema is version **4**. It adds optional order invitations and a nullable association for each registration. Version 3 adds a nullable submission fingerprint, an independent administrator activity log and report indexes. Existing registrations are not resubmitted. Release 3.1.0 added opt-in external integration tables through a forward-only, transactional migration. It does not backfill or transmit historical registration events.
 
 For a future V3 schema change, increase APP_SCHEMA_VERSION and add every sequential, forward-only step to schema_migrations.php. Each step runs in a transaction. Before applying a step, V3 saves a private SQLite snapshot. Restoring an older V3-format backup applies the same registered V3 migration steps to a temporary copy before restore. Do not use this mechanism to import another application's data.
 

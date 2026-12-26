@@ -15,6 +15,7 @@ if(!preg_match('/^Bearer ([A-Za-z0-9_-]{40,120})$/D',$_SERVER['HTTP_AUTHORIZATIO
 date_default_timezone_set('Asia/Tokyo');
 $base=dirname(__DIR__,2);
 require $base.'/integration.php';
+require_once $base.'/roster.php';
 $lock=fopen($base.'/private/update.lock','c');
 if(!flock($lock,LOCK_SH|LOCK_NB)||is_file($base.'/private/update-maintenance.json'))fail_api(503,'maintenance');
 $db=new SQLite3($base.'/private/hotel.sqlite',SQLITE3_OPEN_READWRITE);
@@ -96,18 +97,20 @@ foreach(rows('SELECT c.*'.$from.' ORDER BY seq LIMIT :lim OFFSET :off',$args+['l
     }
     if($c['deleted']!==null){$data[]=$r+['status'=>'deleted','deleted_at'=>local_time_api($c['deleted'])];continue;}
     $bid=$c['booking_id'];
-    $b=rows('SELECT h.name,b.guest_count,b.created_at,b.actual_arrival,b.actual_departure FROM bookings b JOIN hotels h ON h.id=b.hotel_id
+    $b=rows('SELECT h.name,b.hotel_id,b.invitation_id,b.arrival,b.departure,b.guest_count,b.created_at,b.actual_arrival,b.actual_departure FROM bookings b JOIN hotels h ON h.id=b.hotel_id
         WHERE b.id=:bid AND b.hotel_id=:hotel AND b.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM integration_changes WHERE booking_id=:bid AND seq>:seq)',
         ['bid'=>$bid,'hotel'=>$c['hotel_id'],'seq'=>$c['seq']])[0]??null;
     if(!$b){if(!$inc)fail_api(500,'inconsistent_record');$data[]=$r+['status'=>'superseded'];continue;}
+    [$b['arrival'],$b['departure']]=roster_period($b);
+    if($binding=integration_invitation($b,true))$r['invitation']=$binding;
     $names=integration_names($bid);$issues=[];
     if(!$names||count($names)<rows('SELECT count(*) n FROM guests WHERE booking_id=:bid',compact('bid'))[0]['n'])$issues[]='guest_names_missing';
     if(count($names)!==$b['guest_count'])$issues[]='guest_count_mismatch';
     $created=local_time_api($b['created_at']);
     if(!$created)$issues[]='created_at_missing';
     if(!$r['updated_at'])$issues[]='updated_at_unknown';
-    $data[]=$r+['status'=>'active','hotel_name'=>$b['name'],'created_at'=>$created,'arrival_at'=>local_time_api($b['actual_arrival']),
-        'departure_at'=>local_time_api($b['actual_departure']),'guest_count'=>count($names),'declared_guest_count'=>$b['guest_count'],
+    $data[]=$r+['status'=>'active','hotel_name'=>$b['name'],'created_at'=>$created,'arrival_at'=>local_time_api($b['arrival']),
+        'departure_at'=>local_time_api($b['departure']),'guest_count'=>count($names),'declared_guest_count'=>$b['guest_count'],
         'guest_names'=>$names,'guest_names_romanized'=>array_fill(0,count($names),null),'booker_name'=>null,'data_issues'=>$issues];
 }
 $db->exec('COMMIT');

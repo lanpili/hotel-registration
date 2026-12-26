@@ -18,6 +18,8 @@ function monthly_stays(string $first,string $until,int $hotelId): Generator {
             (b.arrival>=:first AND b.arrival<:until) OR
             (b.departure>=:first AND b.departure<:until) OR
             (b.arrival<>'' AND b.arrival<:first AND b.departure>=:until) OR
+            (b.actual_arrival<>'' AND b.actual_arrival<:first AND b.departure>=:until) OR
+            (b.arrival<>'' AND b.arrival<:first AND b.actual_departure>=:until) OR
             (b.actual_arrival>=:first AND b.actual_arrival<:until) OR
             (b.actual_departure>=:first AND b.actual_departure<:until) OR
             (b.actual_arrival<>'' AND b.actual_arrival<:first AND b.actual_departure>=:until))
@@ -33,24 +35,13 @@ function monthly_stays(string $first,string $until,int $hotelId): Generator {
     if($stay)yield $stay;
 }
 
-function monthly_valid_time(string $value): bool {
-    if(!preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\z/',$value))return false;
-    $date=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$value);
-    return $date&&$date->format('Y-m-d\TH:i')===$value;
-}
-
-// Mutually exclusive: never splice an actual timestamp with a scheduled one.
-function monthly_period(array $stay,string $now,array &$issues): array {
-    $a=$stay['actual_arrival'];$b=$stay['actual_departure'];
-    if($a===''||$b==='')$issues[]='missing_actual';
-    elseif(!monthly_valid_time($a)||!monthly_valid_time($b)||$b<=$a||$b>$now)$issues[]='invalid_actual';
-    else return ['actual',substr($a,0,10),substr($b,0,10)];
-    $a=$stay['arrival'];$b=$stay['departure'];
-    if(!monthly_valid_time($a)||!monthly_valid_time($b)||$b<=$a){
-        $issues[]='invalid_plan';
+function monthly_period(array $stay,array &$issues): array {
+    [$a,$b]=roster_period($stay);
+    if(!roster_valid_time($a)||!roster_valid_time($b)||$b<=$a){
+        $issues[]='invalid_period';
         return ['excluded','',''];
     }
-    return ['planned',substr($a,0,10),substr($b,0,10)];
+    return ['included',substr($a,0,10),substr($b,0,10)];
 }
 
 // Match only within one property. Hints never delete, merge or identify guests in the report.
@@ -95,8 +86,7 @@ function monthly_guests(array $stay,array &$review,array &$seen): array {
 function monthly_report(string $month,int $hotelId): array {
     $first=$month.'-01';
     $until=(new DateTimeImmutable($first))->modify('+1 month')->format('Y-m-d');
-    $empty=['actual'=>monthly_summary(),'planned'=>monthly_summary()];
-    $now=date('Y-m-d\TH:i');
+    $empty=monthly_summary();
     $review=$seen=[];
     $properties=$occupied=[];
     foreach(hotels() as $hotel){
@@ -108,7 +98,7 @@ function monthly_report(string $month,int $hotelId): array {
         $id=(int)$stay['hotel_id'];
         if(!isset($properties[$id]))continue;
         $issues=[];
-        [$mode,$from,$to]=monthly_period($stay,$now,$issues);
+        [$mode,$from,$to]=monthly_period($stay,$issues);
         $start=max($first,$from);$end=min($until,$to);
         if($mode==='excluded'){
             if(!in_array($month,array_map(static fn($key)=>substr($stay[$key],0,7),
@@ -123,11 +113,11 @@ function monthly_report(string $month,int $hotelId): array {
         $counts=monthly_guests($stay,$review,$seen);
         $nights=0;
         for($day=new DateTimeImmutable($start);$day->format('Y-m-d')<$end;$day=$day->modify('+1 day')){
-            $occupied[$id][$mode][$day->format('d')]=true;
+            $occupied[$id][$day->format('d')]=true;
             $nights++;
         }
         $guests=array_sum($counts);
-        $summary=&$properties[$id][$mode];
+        $summary=&$properties[$id];
         $summary['groups']++;
         $summary['guests']+=$guests;
         $summary['guest_nights']+=$guests*$nights;
@@ -139,14 +129,12 @@ function monthly_report(string $month,int $hotelId): array {
         unset($summary);
     }
     foreach($properties as $id=>$property){
-        foreach($empty as $mode=>$unused){
-            $properties[$id][$mode]['nights']=count($occupied[$id][$mode]??[]);
-            foreach(['groups','nights','guests','guest_nights'] as $key)$total[$mode][$key]+=$properties[$id][$mode][$key];
-            foreach($property[$mode]['nations'] as $nation=>[$guests,$nights]){
-                $total[$mode]['nations'][$nation]??=[0,0];
-                $total[$mode]['nations'][$nation][0]+=$guests;
-                $total[$mode]['nations'][$nation][1]+=$nights;
-            }
+        $properties[$id]['nights']=count($occupied[$id]??[]);
+        foreach(['groups','nights','guests','guest_nights'] as $key)$total[$key]+=$properties[$id][$key];
+        foreach($property['nations'] as $nation=>[$guests,$nights]){
+            $total['nations'][$nation]??=[0,0];
+            $total['nations'][$nation][0]+=$guests;
+            $total['nations'][$nation][1]+=$nights;
         }
     }
     $review=array_filter($review,static fn($r)=>$r['issues']!==[]);
@@ -166,8 +154,8 @@ function monthly_text(string $key): string {
         'total'=>['全部汇总','全施設合計','All properties · total'],
         'language'=>['语言','言語','Language'],
         'show'=>['查看报表','集計する','View report'],
-        'actual'=>['实际住宿','宿泊実績','Actual stays'],
-        'planned'=>['计划住宿（未确认）','宿泊予定（未確認）','Planned stays (unconfirmed)'],
+        'summary'=>['住宿汇总','宿泊集計','Stay summary'],
+        'included'=>['计入','集計対象','Included'],
         'excluded'=>['不计入','集計対象外','Excluded'],
         'groups'=>['预约相关登记组数','予約関連の登録組数','Registration groups'],
         'nights'=>['住宿日数','宿泊日数','Occupied nights'],
@@ -180,9 +168,7 @@ function monthly_text(string $key): string {
         'reference'=>['登记编号','受付番号','Registration ID'],
         'period'=>['入住 → 退房','到着 → 出発','Arrival → Departure'],
         'reason'=>['核对事项','確認事項','Review reason'],
-        'missing_actual'=>['缺少实际到达或离开时间','実到着または実出発が未入力','Missing actual arrival or departure'],
-        'invalid_actual'=>['实际时间无效或尚未到达该时间','実績日時が不正または未来','Invalid or future actual times'],
-        'invalid_plan'=>['计划时间缺失或无效','予定日時が未入力または不正','Missing or invalid scheduled times'],
+        'invalid_period'=>['住宿时间缺失或无效','宿泊日時が未入力または不正','Missing or invalid stay dates'],
         'zero_nights'=>['同日离店，未过夜','日帰り・宿泊なし','Same-day departure, no overnight stay'],
         'missing_name'=>['缺少姓名','氏名未入力','Missing name'],
         'missing_nation'=>['缺少国籍','国籍未入力','Missing nationality'],
@@ -192,7 +178,7 @@ function monthly_text(string $key): string {
         'none'=>['无相关记录','該当する記録はありません','No matching records'],
         'notes'=>['统计口径','集計方法','Counting rules'],
         'purpose'=>['仅供运营参考，不是法定申报表。登记组数按登记记录计，不等于预约订单数。','運営用の参考資料で、法定の届出書ではありません。登録組数は登録単位で、予約件数とは異なります。','For operations only, not a statutory filing. Registration groups are a count of submissions, not a booking count.'],
-        'basis'=>['实际仅计已填写有效实际到达、离开时间且已离店的记录。其余仅按完整计划时间另列，不与实际相加。','実績は有効な実到着・実出発が入力済みで出発済みの記録のみ。その他は予定日時が揃う場合だけ予定に表示し、実績には加えません。','Actual stays require valid recorded arrival and departure times in the past. Other registrations with valid scheduled dates appear only under planned stays. Do not add the two.'],
+        'basis'=>['按未删除记录的住宿日期统计，含未来日期。取消或未入住请删除登记，可恢复。','削除されていない登録の宿泊日で集計し、未来の日付も含みます。キャンセル・不泊は登録を削除してください。復元できます。','Counts registered stays, including future dates. Delete cancelled or no-show registrations to exclude them; restore to include them again.'],
         'cutoff'=>['按东京日期逐夜计算，不含退房日。同一房源同一晚只计一天，全部汇总按房源相加。跨月每月各计一组和该组人数，仅计算当月人夜。','日本時間で出発日を除き、同じ施設の同じ夜は1日として施設別に合算。月をまたぐ組数と人数は各月に計上し、延べ宿泊者数は当月の泊数×人数の合計です。','Tokyo dates, excluding checkout. Each property-night counts once. For stays spanning months, count groups and guests in each month. Guest-nights = guests × nights within the month, summed across groups.'],
         'quality'=>['人数取登记人数与名单行数较大者，未列明者归入国籍不明。同房源同日期同名、分组登记或同名连续入住仅提示核对，不自动合并。','人数は申告人数と名簿行数の多い方を使用し、名簿にない人は国籍不明です。同一施設・同日程の同名や別グループ、同名の連続滞在は自動統合せず確認対象とします。','Use the larger of declared headcount and roster size. Unlisted guests have unknown nationality. Matching names or different groups on the same dates and consecutive stays under the same name are flagged within a property, never merged.'],
     ];
@@ -206,17 +192,14 @@ function monthly_tables(array $report,bool $all): array {
     unset($row);
     if($all)$summary=[0=>['name'=>monthly_text('total')]+$report['total']]+$summary;
     $tables=[];
-    $nations=[array_map('monthly_text',['hotel','mode','nation','guests','guest_nights'])];
-    foreach(['actual','planned'] as $mode){
-        $tables[$mode]=[array_map('monthly_text',['hotel','groups','nights','guests','guest_nights'])];
-        foreach($summary as $row){
-            $s=$row[$mode];
-            $tables[$mode][]=[$row['name'],$s['groups'],$s['nights'],$s['guests'],$s['guest_nights']];
-            arsort($s['nations']);
-            foreach($s['nations'] as $nation=>[$count,$nights]){
-                $label=$nation===''?monthly_text('unknown'):nationality_label((string)$nation);
-                $nations[]=[$row['name'],monthly_text($mode),$label,$count,$nights];
-            }
+    $nations=[array_map('monthly_text',['hotel','nation','guests','guest_nights'])];
+    $tables['summary']=[array_map('monthly_text',['hotel','groups','nights','guests','guest_nights'])];
+    foreach($summary as $s){
+        $tables['summary'][]=[$s['name'],$s['groups'],$s['nights'],$s['guests'],$s['guest_nights']];
+        arsort($s['nations']);
+        foreach($s['nations'] as $nation=>[$count,$nights]){
+            $label=$nation===''?monthly_text('unknown'):nationality_label((string)$nation);
+            $nations[]=[$s['name'],$label,$count,$nights];
         }
     }
     $tables['nation']=$nations;
@@ -259,7 +242,7 @@ function monthly_panel(int $hotelId): void {
     .monthly :is(td,th){padding:12px 10px;border-bottom:1px solid var(--line);text-align:left}
     .monthly th{background:#f3f6f3}.monthly .num{text-align:right;font-weight:600}
     .monthly .total{color:var(--green);background:#edf6f1;font-weight:bold}
-    .monthly .planned h2,.monthly .review td:last-child{color:#895211}
+    .monthly .review td:last-child{color:#895211}
     @media(max-width:700px){
       .monthly table,.monthly tbody,.monthly tr{display:block}.monthly thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
       .monthly tr{padding:8px 0;border-bottom:1px solid var(--line)}
@@ -319,7 +302,7 @@ function monthly_xml(string $value): string {
 
 function monthly_sheet(string $type,string $title,array $rows): string {
     $widths=match($type){
-        'notes'=>[105], 'review'=>[25,32,32,30,58], 'nation'=>[34,32,28,16,20], default=>[34,26,22,16,23],
+        'notes'=>[105], 'review'=>[25,32,32,30,58], 'nation'=>[34,28,16,20], default=>[34,26,22,16,23],
     };
     $xml='<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
         .'<sheetViews><sheetView workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>';

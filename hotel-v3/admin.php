@@ -83,6 +83,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     $hotel=rows('SELECT id FROM hotels WHERE id=:id',['id'=>$id])[0]??null;
                     if(!$hotel)throw new RuntimeException(t('输入内容过长或格式错误。'));
                     if((int)rows('SELECT COUNT(*) AS total FROM bookings WHERE hotel_id=:id',['id'=>$id])[0]['total']>0)throw new RuntimeException(t('此酒店已有登记记录，不能删除；请停用以保留历史记录。'));
+                    if(desk_has_invitations($id))throw new RuntimeException(desk_invitation_history());
                     query('DELETE FROM hotels WHERE id=:id',['id'=>$id]);
                     $db->exec('COMMIT');
                 }catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}
@@ -222,9 +223,10 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 $id=(int)($_POST['id']??0);$view='edit';$_GET['id']=$id;
                 $db->exec('BEGIN IMMEDIATE');
                 try{
-                    $booking=rows('SELECT guest_count,hotel_id,arrival,departure FROM bookings WHERE id=:id',['id'=>$id])[0]??null;
+                    $booking=require_booking_hotel($id);
                     $existing=count(booking_guests($id));
                     if(!$booking||$existing>=10||($booking['guest_count']!==null&&$existing>=(int)$booking['guest_count']))throw new RuntimeException(t('输入内容过长或格式错误。'));
+                    desk_check_capacity($booking,max($existing+1,(int)$booking['guest_count']),(int)$booking['hotel_id']);
                     save_roster_guest($id,roster_guest([]));
                     $eventId=integration_emit('registration.updated',$id);
                     $db->exec('COMMIT');
@@ -235,8 +237,6 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 $id=(int)($_POST['id']??0);
                 [$arrival,$departure]=dates($_POST);$room=input($_POST,'room',100);$remarks=input($_POST,'remarks',2000);
                 $guestCount=guest_count($_POST);$view='edit';$_GET['id']=$id;
-                $actualArrival=roster_datetime($_POST,'actual_arrival');$actualDeparture=roster_datetime($_POST,'actual_departure');
-                if($actualDeparture!==''&&($actualArrival===''||$actualDeparture<=$actualArrival))throw new RuntimeException(t('离开时间必须晚于到达时间。'));
                 $db->exec('BEGIN IMMEDIATE');
                 $copies=[];
                 try{
@@ -245,6 +245,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     $valid=[];foreach($originalGuests as $guest){$data=$_POST['guests'][$guest['id']]??null;if(!is_array($data))throw new RuntimeException(t('请填写所有必填项。'));$valid[$guest['id']]=roster_guest($data);}
                     if(count($valid)>$guestCount)throw new RuntimeException(t('输入内容过长或格式错误。'));
                     $target=(int)($_POST['target_hotel']??$source['hotel_id']);
+                    desk_check_capacity($source,$guestCount,$target);
                     if($target!==$source['hotel_id']){
                         if(!rows('SELECT id FROM hotels WHERE active=1 AND id=:target',compact('target'))||$source['deleted_at']!==null)throw new RuntimeException('invalid_hotel');
                         $dir=hotel_file_dir($target);
@@ -260,7 +261,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                         }
                         query('UPDATE bookings SET hotel_id=:target WHERE id=:id',compact('target','id'));
                     }
-                    query('UPDATE bookings SET arrival=:arrival,departure=:departure,room=:room,remarks=:remarks,guest_count=:count,actual_arrival=:actualArrival,actual_departure=:actualDeparture WHERE id=:id',compact('arrival','departure','room','remarks','actualArrival','actualDeparture','id')+['count'=>$guestCount]);foreach($valid as $guestId=>$data)save_roster_guest($id,$data,$guestId);
+                    query("UPDATE bookings SET arrival=:arrival,departure=:departure,room=:room,remarks=:remarks,guest_count=:count,actual_arrival='',actual_departure='' WHERE id=:id",compact('arrival','departure','room','remarks','id')+['count'=>$guestCount]);foreach($valid as $guestId=>$data)save_roster_guest($id,$data,$guestId);
                     $savedBooking=rows('SELECT * FROM bookings WHERE id=:id',compact('id'))[0];
                     $changed=$source!==$savedBooking||$originalGuests!==booking_guests($id);
                     $eventId=$changed?integration_emit('registration.updated',$id):null;
@@ -280,6 +281,8 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 if($action==='delete'||$action==='restore'){
                     $db->exec('BEGIN IMMEDIATE');
                     try{
+                        $booking=require_booking_hotel($id);
+                        if($action==='restore')desk_check_capacity($booking,(int)$booking['guest_count'],(int)$booking['hotel_id']);
                         if($action==='delete')query('UPDATE bookings SET deleted_at=:now WHERE id=:id AND deleted_at IS NULL',['now'=>date('c'),'id'=>$id]);
                         else query('UPDATE bookings SET deleted_at=NULL WHERE id=:id AND deleted_at IS NOT NULL',['id'=>$id]);
                         $eventId=$db->changes()?integration_emit($action==='delete'?'registration.deleted':'registration.restored',$id):null;
@@ -289,7 +292,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 }
                 else{
                     $db->exec('BEGIN IMMEDIATE');
-                    try{$files=rows('SELECT f.stored_name,b.hotel_id FROM files f JOIN guests g ON g.id=f.guest_id JOIN bookings b ON b.id=g.booking_id WHERE b.id=:id AND b.deleted_at IS NOT NULL',['id'=>$id]);query('DELETE FROM bookings WHERE id=:id AND deleted_at IS NOT NULL',['id'=>$id]);$db->exec('COMMIT');}catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}
+                    try{require_booking_hotel($id);$files=rows('SELECT f.stored_name,b.hotel_id FROM files f JOIN guests g ON g.id=f.guest_id JOIN bookings b ON b.id=g.booking_id WHERE b.id=:id AND b.deleted_at IS NOT NULL',['id'=>$id]);query('DELETE FROM bookings WHERE id=:id AND deleted_at IS NOT NULL',['id'=>$id]);$db->exec('COMMIT');}catch(Throwable $err){$db->exec('ROLLBACK');throw $err;}
                     foreach($files as $file){$path=hotel_file_dir((int)$file['hotel_id']).'/'.$file['stored_name'];if(preg_match('/^\d{8}-\d{6}-[a-f0-9]{32}\.(jpg|png|webp|pdf)$/',$file['stored_name'])&&is_file($path))unlink($path);}
                 }
                 $message=t('操作完成。');
@@ -336,7 +339,7 @@ $selectedHotelId=(int)$selectedHotel['id'];
 if($authorized&&$selectedHotelId>0)$_SESSION['admin_hotel_id']=$selectedHotelId;
 elseif($authorized)unset($_SESSION['admin_hotel_id']);
 $sort=($_GET['sort']??'latest')==='arrival'?'arrival':'latest';
-$order=$sort==='arrival'?'b.arrival ASC, b.id DESC':'b.id DESC';
+$order=$sort==='arrival'?'b.stay_in ASC, b.id DESC':'b.id DESC';
 $where='b.deleted_at IS '.($deleted?'NOT ':'').'NULL AND b.hotel_id=:hotel';$params=['hotel'=>$selectedHotelId];
 
 if($search!==''){$where.=" AND (b.reference LIKE :q ESCAPE '\' OR EXISTS(SELECT 1 FROM guests g WHERE g.booking_id=b.id AND (g.name LIKE :q ESCAPE '\' OR g.passport LIKE :q ESCAPE '\' OR g.contact LIKE :q ESCAPE '\')))";$params['q']='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$search).'%';}
@@ -359,7 +362,7 @@ if($authorized && isset($_GET['export'])){
     desk_log('records_csv',$selectedHotelId);
     header('Content-Type: text/csv; charset=utf-8');header('Cache-Control: no-store');header('Content-Disposition: attachment; filename="hotel-records-'.date('Ymd').'.csv"');echo "\xEF\xBB\xBF";$out=fopen('php://output','w');
     $headers=['登记编号','到达时间','离开时间','入住人数','房间号','姓名','国籍','地址','联系方式','性别','年龄','护照号码','备注'];fputcsv($out,array_map('t',$headers),',','"','');
-    foreach(rows('SELECT b.reference,b.arrival,b.departure,b.guest_count,b.room,g.name,g.nationality,g.address,g.contact,g.sex,g.age,g.passport,b.remarks FROM bookings b JOIN guests g ON g.booking_id=b.id WHERE '.$where.' ORDER BY '.$order.', g.id ASC',$params) as $record){$record['nationality']=nationality_label($record['nationality']);$record=array_map(static function($v){$text=(string)$v;return preg_match('/^[\s]*[=+@-]/u',$text)?"'".$text:$text;},array_values($record));fputcsv($out,$record,',','"','');}fclose($out);exit;
+    foreach(rows('SELECT b.reference,b.stay_in,b.stay_out,b.guest_count,b.room,g.name,g.nationality,g.address,g.contact,g.sex,g.age,g.passport,b.remarks FROM '.roster_bookings_sql().' b JOIN guests g ON g.booking_id=b.id WHERE '.$where.' ORDER BY '.$order.', g.id ASC',$params) as $record){$record['nationality']=nationality_label($record['nationality']);$record=array_map(static function($v){$text=(string)$v;return preg_match('/^[\s]*[=+@-]/u',$text)?"'".$text:$text;},array_values($record));fputcsv($out,$record,',','"','');}fclose($out);exit;
 }
 head('后台管理',true);
 notice($message,$error);
@@ -384,9 +387,9 @@ if(!$authorized): ?>
 <?php if($isActive): ?><a class="button" target="_blank" rel="noopener" href="<?= e(hotel_url($hotel)) ?>"><?= e(t('打开入住登记页面')) ?></a><button class="secondary" type="button" data-copy-link="<?= e(hotel_url($hotel)) ?>"><?= e(t('复制链接')) ?></button><?php else: ?><span class="help"><?= e(t('登记链接已暂停')) ?></span><?php endif; ?>
 <a class="button secondary" href="admin.php?view=records&amp;hotel_id=<?= $hotelId ?>"><?= e(t('查看登记记录')) ?>（<?= $bookingCount ?>）</a>
 <form class="inline" method="post" data-confirm="<?= e(t($isActive?'停用后该登记链接将无法提交新登记，记录和照片保留。':'重新开放此酒店的登记链接？')) ?>"><?= csrf_field() ?><input type="hidden" name="action" value="<?= $isActive?'deactivate_hotel':'activate_hotel' ?>"><input type="hidden" name="id" value="<?= $hotelId ?>"><button class="secondary"><?= e(t($isActive?'停用酒店':'重新启用')) ?></button></form>
-<?php if($bookingCount===0): ?><form class="inline" method="post" data-confirm="<?= e(t('删除后无法恢复。仅无登记记录的酒店可以删除。确认删除？')) ?>"><?= csrf_field() ?><input type="hidden" name="action" value="delete_hotel"><input type="hidden" name="id" value="<?= $hotelId ?>"><button class="danger"><?= e(t('删除酒店')) ?></button></form><?php endif; ?>
+<?php $hasLinks=$bookingCount===0&&desk_has_invitations($hotelId);if($bookingCount===0&&!$hasLinks): ?><form class="inline" method="post" data-confirm="<?= e(t('删除后无法恢复。仅无登记记录的酒店可以删除。确认删除？')) ?>"><?= csrf_field() ?><input type="hidden" name="action" value="delete_hotel"><input type="hidden" name="id" value="<?= $hotelId ?>"><button class="danger"><?= e(t('删除酒店')) ?></button></form><?php endif; ?>
 </div><p class="help"><?= e(t('固定登记链接')) ?>：<code><?= e(hotel_url($hotel)) ?></code></p>
-<?php if($bookingCount>0): ?><p class="help"><?= e(t('此酒店已有登记记录，不能删除；请停用以保留历史记录。')) ?></p><?php endif; ?>
+<?php if($bookingCount>0): ?><p class="help"><?= e(t('此酒店已有登记记录，不能删除；请停用以保留历史记录。')) ?></p><?php elseif($hasLinks): ?><p class="help"><?= e(desk_invitation_history()) ?></p><?php endif; ?>
 <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="save_hotel"><input type="hidden" name="id" value="<?= $hotelId ?>"><div class="grid"><?php field('酒店名称','name',$hotel['name']); ?><label class="field"><span><?= e(t('链接名称')) ?></span><input value="<?= e($isDefault?t('原链接'):$hotel['slug']) ?>" readonly><small class="help"><?= e(t($isDefault?'此酒店继续使用原登记链接。':'创建后不可修改，避免旧登记链接失效。')) ?></small></label><?php field('酒店地址','address',$hotel['address']);field('酒店电话','phone',$hotel['phone']); ?><label class="field"><span><?= e(t('Google地图链接')) ?></span><input type="url" name="map_url" value="<?= e($hotel['map_url']) ?>"></label><label class="field full"><span><?= e(t('地图嵌入代码')) ?></span><textarea name="map_embed"><?= e($hotel['map_embed']) ?></textarea></label></div><div class="actions"><button class="secondary"><?= e(t('保存')) ?></button></div></form></section>
 <?php endforeach; ?>
 <script>document.querySelectorAll('[data-copy-link]').forEach(button=>button.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(button.dataset.copyLink);const old=button.textContent;button.textContent=<?= json_encode(t('已复制'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;setTimeout(()=>button.textContent=old,1600);}catch(error){window.prompt(<?= json_encode(t('复制链接'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,button.dataset.copyLink);}}));</script>
@@ -489,9 +492,9 @@ elseif($newer && class_exists('ZipArchive')): ?>
 </section>
 <section class="card"><h2><?= e(t('恢复')) ?></h2><p class="help"><?= $lang==='ja'?'新版のZIPバックアップを選択してください。復元前に現在のデータを自動バックアップします。復元後はバックアップ内の管理者情報で再ログインしてください。':'选择新版 ZIP 备份。恢复前会自动保存当前完整备份，恢复后请使用备份中的管理员账号重新登录。' ?></p><form method="post" enctype="multipart/form-data" data-confirm="<?= e($lang==='ja'?'現在のデータを選択したバックアップで上書きしますか？':'确认使用此备份覆盖新版当前数据？') ?>"><?= csrf_field() ?><input type="hidden" name="action" value="restore_backup"><input type="file" name="backup" accept=".zip" required><div class="actions"><button class="danger"><?= e(t('恢复')) ?></button></div></form></section>
 <?php elseif($view==='edit'):
-$booking=rows('SELECT * FROM bookings WHERE id=:id AND hotel_id=:hotel',['id'=>(int)($_GET['id']??0),'hotel'=>$selectedHotelId])[0]??null;
+$booking=rows('SELECT * FROM '.roster_bookings_sql().' WHERE id=:id AND hotel_id=:hotel',['id'=>(int)($_GET['id']??0),'hotel'=>$selectedHotelId])[0]??null;
 if($booking): $editGuests=booking_guests((int)$booking['id']);$guestLabels=[];foreach($editGuests as $i=>$guest)$guestLabels[(int)$guest['id']]=roster_guest_label($guest,$i); ?>
-<form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="edit"><input type="hidden" name="id" value="<?= (int)$booking['id'] ?>"><section class="card"><h2><?= e(t('编辑')) ?> · <?= e($booking['reference']) ?></h2><div class="grid"><label class="field"><?= e(t('选择酒店')) ?><select name="target_hotel"><?php foreach(hotels() as $choice): ?><option value="<?= (int)$choice['id'] ?>" <?= $booking['hotel_id']===$choice['id']?'selected':'' ?>><?= e($choice['name']) ?></option><?php endforeach; ?></select></label><input type="hidden" name="hotel_id" value="<?= (int)$booking['hotel_id'] ?>"><?php field('到达时间','arrival',$booking['arrival'],'datetime-local',true);field('离开时间','departure',$booking['departure'],'datetime-local',true);foreach(['actual_arrival'=>'实际到达时间','actual_departure'=>'实际离开时间'] as $key=>$label): ?><label class="field"><span><?= e(rt($label)) ?></span><input type="datetime-local" name="<?= e($key) ?>" value="<?= e($booking[$key]) ?>"></label><?php endforeach; count_field($booking['guest_count']);field('房间号','room',$booking['room']); ?><label class="field full"><span><?= e(t('备注')) ?></span><textarea name="remarks" maxlength="2000"><?= e($booking['remarks']) ?></textarea></label></div></section>
+<form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="edit"><input type="hidden" name="id" value="<?= (int)$booking['id'] ?>"><section class="card"><h2><?= e(t('编辑')) ?> · <?= e($booking['reference']) ?></h2><div class="grid"><label class="field"><?= e(t('选择酒店')) ?><select name="target_hotel" <?= !empty($booking['invitation_id'])?'disabled':'' ?>><?php foreach(hotels() as $choice): ?><option value="<?= (int)$choice['id'] ?>" <?= $booking['hotel_id']===$choice['id']?'selected':'' ?>><?= e($choice['name']) ?></option><?php endforeach; ?></select></label><input type="hidden" name="hotel_id" value="<?= (int)$booking['hotel_id'] ?>"><?php field('到达时间','arrival',$booking['stay_in'],'datetime-local',true);field('离开时间','departure',$booking['stay_out'],'datetime-local',true);count_field($booking['guest_count']);field('房间号','room',$booking['room']); ?><label class="field full"><span><?= e(t('备注')) ?></span><textarea name="remarks" maxlength="2000"><?= e($booking['remarks']) ?></textarea></label></div></section>
 <?php foreach($editGuests as $guest): $prefix='guests['.$guest['id'].']'; ?><section class="card"><h2><?= e($guestLabels[$guest['id']]) ?></h2><div class="grid"><?php roster_mode_field($prefix.'[passport_mode]',$guest['passport_mode']);foreach(['name'=>'姓名','nationality'=>'国籍','address'=>'地址','contact'=>'联系方式','passport'=>'护照号码','age'=>'年龄'] as $key=>$label)field($label,$prefix.'['.$key.']',(string)($guest[$key]??''),$key==='age'?'number':'text');roster_place_field('前一晚住宿地',$prefix.'[previous_place]',$guest['previous_place']);roster_place_field('下一目的地',$prefix.'[next_place]',$guest['next_place']); ?><label class="field"><span><?= e(t('性别')) ?></span><select name="<?= e($prefix) ?>[sex]"><?php foreach([''=>'请选择','male'=>'男','female'=>'女','other'=>'其他'] as $v=>$label): ?><option value="<?= e($v) ?>" <?= $v===$guest['sex']?'selected':'' ?>><?= e(t($label)) ?></option><?php endforeach; ?></select></label></div></section><?php endforeach; ?><div class="actions"><button><?= e(t('保存')) ?></button><a class="button secondary" href="admin.php"><?= e(t('取消')) ?></a></div></form>
 <?php if(count($editGuests)<($booking['guest_count']??10)): ?><form class="actions" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="add_roster_guest"><input type="hidden" name="id" value="<?= (int)$booking['id'] ?>"><button class="secondary"><?= e(rt('补录同行者')) ?></button></form><?php endif; ?>
 <section class="card"><h2><?= e(t('补传或替换文件')) ?></h2>
@@ -510,14 +513,16 @@ if($booking): $editGuests=booking_guests((int)$booking['id']);$guestLabels=[];fo
 <script>const copy=<?= json_encode(upload_messages(),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>;const uploadLimits=<?= json_encode(upload_limits()) ?>;</script><script src="assets/uploads.js?v=<?= e(APP_VERSION) ?>"></script>
 <script>document.getElementById('fileUploadForm').addEventListener('submit',event=>{if(!hotelUploads.ready()){event.preventDefault();return;}const files=hotelUploads.files();if(!files.length || (event.target.elements.replacement_id.value!=='0' && files.length!==1)){event.preventDefault();document.getElementById('feedback').textContent=<?= json_encode(t('替换时请选择一份文件；补传可选择多份。'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;document.getElementById('feedback').hidden=false;return;}const transfer=new DataTransfer();for(const file of files)transfer.items.add(file);document.getElementById('passportFiles').files=transfer.files;event.target.elements.upload_count.value=String(files.length);});</script>
 <?php endif; else:
-$count=(int)(rows('SELECT COUNT(*) AS total FROM bookings b WHERE '.$where,$params)[0]['total']??0);$pages=max(1,(int)ceil($count/10));$page=min($pages,max(1,(int)($_GET['page']??1)));$records=rows('SELECT b.* FROM bookings b WHERE '.$where.' ORDER BY '.$order.' LIMIT :limit OFFSET :offset',array_merge($params,['limit'=>10,'offset'=>($page-1)*10])); ?>
+$count=(int)(rows('SELECT COUNT(*) AS total FROM '.roster_bookings_sql().' b WHERE '.$where,$params)[0]['total']??0);$pages=max(1,(int)ceil($count/10));$page=min($pages,max(1,(int)($_GET['page']??1)));$records=rows('SELECT b.* FROM '.roster_bookings_sql().' b WHERE '.$where.' ORDER BY '.$order.' LIMIT :limit OFFSET :offset',array_merge($params,['limit'=>10,'offset'=>($page-1)*10])); ?>
 <?php desk_filters($filters,$count,$selectedHotel['name']); ?>
 
 <?php if(!$records): ?><div class="card empty"><?= e(t('没有符合条件的记录。')) ?></div><?php endif; ?>
-<?php foreach($records as $booking):$guests=booking_guests((int)$booking['id']); ?>
-<article class="card record"><div class="summary"><div><div class="reference"><?= e($booking['reference']) ?></div><h2><?= e(implode(' · ',array_column($guests,'name'))) ?></h2><div class="meta"><?= e(str_replace('T',' ',$booking['arrival'])) ?> → <?= e(str_replace('T',' ',$booking['departure'])) ?><?= $booking['room']!==''?' · '.e(t('房间号')).' '.e($booking['room']):'' ?></div></div><div class="actions"><a class="button secondary" href="?view=edit&amp;hotel_id=<?= $selectedHotelId ?>&amp;id=<?= (int)$booking['id'] ?>"><?= e(t('编辑')) ?></a><?php foreach($deleted?['restore'=>'恢复','purge'=>'彻底删除']:['delete'=>'删除'] as $act=>$label): ?><form class="inline" method="post" <?= $act==='restore'?'':'data-confirm="'.e(t($act==='purge'?'确认彻底删除记录和文件？无法恢复。':'确认删除？可以在已删除记录中恢复。')).'"' ?>><?= csrf_field() ?><input type="hidden" name="hotel_id" value="<?= $selectedHotelId ?>"><input type="hidden" name="action" value="<?= e($act) ?>"><input type="hidden" name="id" value="<?= (int)$booking['id'] ?>"><button class="<?= $act==='restore'?'secondary':'danger' ?>"><?= e(t($label)) ?></button></form><?php endforeach; ?></div></div>
-<p class="meta"><?= e(t('入住人数')) ?>：<?= $booking['guest_count'] === null ? e(t('未填写')) : (int)$booking['guest_count'].' '.e(t('人')) ?></p>
+<?php foreach($records as $booking):$guests=booking_guests((int)$booking['id']);$link=integration_invitation($booking,true); ?>
+<article class="card record"><div class="summary"><div><div class="reference"><?= e($booking['reference']) ?></div><h2><?= e(implode(' · ',array_column($guests,'name'))) ?></h2><div class="meta"><?= e(str_replace('T',' ',$booking['stay_in'])) ?> → <?= e(str_replace('T',' ',$booking['stay_out'])) ?><?= $booking['room']!==''?' · '.e(t('房间号')).' '.e($booking['room']):'' ?></div></div><div class="actions"><a class="button secondary" href="?view=edit&amp;hotel_id=<?= $selectedHotelId ?>&amp;id=<?= (int)$booking['id'] ?>"><?= e(t('编辑')) ?></a><?php foreach($deleted?['restore'=>'恢复','purge'=>'彻底删除']:['delete'=>'删除'] as $act=>$label): ?><form class="inline" method="post" <?= $act==='restore'?'':'data-confirm="'.e(t($act==='purge'?'确认彻底删除记录和文件？无法恢复。':'确认删除？可以在已删除记录中恢复。')).'"' ?>><?= csrf_field() ?><input type="hidden" name="hotel_id" value="<?= $selectedHotelId ?>"><input type="hidden" name="action" value="<?= e($act) ?>"><input type="hidden" name="id" value="<?= (int)$booking['id'] ?>"><button class="<?= $act==='restore'?'secondary':'danger' ?>"><?= e(t($label)) ?></button></form><?php endforeach; ?></div></div>
+<p class="meta"><?= e(t('入住人数')) ?>：<?= $booking['guest_count'] === null ? e(t('未填写')) : (int)$booking['guest_count'].' '.e(t('人')) ?>
+<?php if($link): ?> · <?= desk_text('已登记','登録済み','Registered') ?> <?= $link['registered'] ?>/<?= $link['expected'] ?><?php endif; ?></p>
 <details><summary><?= e(rt('住宿者名簿')) ?></summary>
+<?php if($link&&$link['order_id']!==''): ?><p class="meta"><?= desk_text('订单号','予約番号','Order reference') ?> · <?= e($link['order_id']) ?></p><?php endif; ?>
 <?php $labels=[];foreach($guests as $index=>$guest): $labels[$guest['id']]=roster_guest_label($guest,$index); ?><div class="guest-summary"><h3><?= e($labels[$guest['id']]) ?></h3><div class="details"><?php foreach(['nationality'=>'国籍','passport'=>'护照号码','contact'=>'联系方式','address'=>'地址','sex'=>'性别','age'=>'年龄','previous_place'=>'前一晚住宿地','next_place'=>'下一目的地'] as $key=>$label):$value=$guest[$key];if($key==='nationality')$value=nationality_label($value);if($key==='sex')$value=t(['male'=>'男','female'=>'女','other'=>'其他'][$value]??'未填写'); ?><div><strong><?= e(rt($label)) ?></strong><?= e($value===null||$value===''?t('未填写'):$value) ?></div><?php endforeach; ?></div></div><?php endforeach; ?>
 <?php if($booking['remarks']!==''): ?><p class="help"><?= e(t('备注')) ?>：<?= nl2br(e($booking['remarks'])) ?></p><?php endif; ?>
 <?php $bookingFiles=rows('SELECT f.id,f.original_name,f.mime,f.guest_id FROM files f JOIN guests g ON g.id=f.guest_id WHERE g.booking_id=:id ORDER BY f.id',['id'=>(int)$booking['id']]); if($bookingFiles): ?>

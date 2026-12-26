@@ -30,7 +30,7 @@ class Desk(unittest.TestCase):
         p = subprocess.run(['php','-d','session.save_path='+str(self.site),'-r',
                             "session_id('desk');"+code], cwd=self.site, capture_output=True)
         self.assertEqual(p.returncode,0,p.stderr)
-        self.assertEqual(p.stderr, b'')
+        self.assertEqual(p.stderr.replace(b'Hotel admin: RuntimeException\n', b'') if getattr(self, 'allow_rejection', False) else p.stderr, b'')
         return p.stdout.decode()
 
     def get(self, q='', post=None):
@@ -39,7 +39,7 @@ class Desk(unittest.TestCase):
                         "parse_str('"+q+"',$_GET);$_POST=json_decode('"+json.dumps(post or {})+"',true);require 'admin.php';")
 
     def test_schema(self):
-        self.assertEqual(self.db.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone(), ('3',))
+        self.assertEqual(self.db.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone(), ('4',))
         self.assertIn('submission_hash', [c[1] for c in self.db.execute('pragma table_info(bookings)')])
         self.assertEqual(self.db.execute('select count(*) from admin_audit').fetchone(), (0,))
 
@@ -60,6 +60,69 @@ class Desk(unittest.TestCase):
             self.assertEqual(re.findall('Demo([0-9])',csv), list(map(str,expected)))
         self.assertEqual(self.get('view=records&date=2025-01-09&end=2025-01-10').count('class="card record"'),2)
         self.assertNotIn('Demo1',self.get('view=records&date=2025-02-30'))
+
+    def test_corrected_dates(self):
+        self.stays()
+        self.db.execute("update bookings set actual_arrival='2025-02-02T17:00',actual_departure='2025-02-04T10:30' where id=1")
+        self.db.commit()
+        self.assertNotIn('Demo1',self.get('view=records&date=2025-01-09'))
+        self.assertIn('2025-02-02 17:00',self.get('view=records&date=2025-02-02'))
+        self.assertIn('2025-02-04T10:30',self.get('view=records&mode=stay&date=2025-02-03&export=1'))
+        edit=self.get('view=edit&id=1&hotel_id=1')
+        self.assertNotIn('name="actual_',edit)
+        self.assertIn('value="2025-02-02T17:00"',edit)
+        self.get('view=records',dict(action='edit',csrf='demo',hotel_id='1',id='1',guest_count='1',
+            arrival='2025-02-06T16:00',departure='2025-02-07T11:00',guests={'1':{'name':'Leaving'}}))
+        self.assertIn('Demo1',self.get('view=records&date=2025-02-06'))
+        self.assertEqual(self.db.execute('select actual_arrival,actual_departure from bookings where id=1').fetchone(),('', ''))
+        html=self.php("$_SERVER['REQUEST_METHOD']='GET';parse_str('start=2025-02-01&end=2025-02-28&hotel_id=1',$_GET);require 'roster_export.php';")
+        self.assertIn('2025-02-06 16:00',html)
+        for label in ('予定','実到着','実出発','Demo2'):
+            self.assertNotIn(label,html)
+
+    def linked(self):
+        self.stays()
+        self.db.executescript("""
+            insert into invitations(id,hotel_id,source,order_id,token,arrival,departure,guest_count,expires_at)
+            values(1,1,'demo','ORDER<&','SecretToken00001','2025-01-09','2025-01-11',2,2000000000),
+                  (2,2,'demo','OTHER','SecretToken00002','2025-01-09','2025-01-11',2,2000000000);
+            update bookings set invitation_id=1 where id in (1,2);
+        """)
+
+    def test_invitation_progress_and_privacy(self):
+        self.linked()
+        page=self.get('view=records')
+        self.assertEqual(page.count('2/2'),2)
+        self.assertEqual(page.count('ORDER&lt;&amp;'),2)
+        self.assertNotIn('SecretToken',page)
+        self.assertNotIn('ORDER',self.get('view=records&export=1'))
+        self.assertNotIn('ORDER',self.get('view=records&hotel_id=2'))
+
+    def test_invitation_capacity_and_hotel_guards(self):
+        self.linked()
+        self.allow_rejection=True
+        def act(action,id=1,**params):
+            self.get('view=records',dict(action=action,id=str(id),csrf='demo',hotel_id='1',**params))
+        def edit(target='1'):
+            act('edit',target_hotel=target,guest_count='2',arrival='2025-01-09T16:00',
+                departure='2025-01-11T11:00',guests={'1':{'name':'Leaving'}})
+        def state():
+            return self.db.execute('select hotel_id,guest_count,deleted_at is null from bookings order by id').fetchall()[:2]
+        edit()
+        self.assertEqual(state()[0],(1,1,1))
+        act('delete',2)
+        edit('2')
+        self.assertEqual(state()[0],(1,1,1))
+        edit()
+        act('add_roster_guest')
+        self.assertEqual(self.db.execute('select count(*) from guests where booking_id=1').fetchone(),(2,))
+        act('restore',2)
+        self.assertEqual(state(),[(1,2,1),(1,1,0)])
+        act('delete')
+        act('restore',2)
+        self.assertEqual(state()[1],(1,1,1))
+        act('delete_hotel',2)
+        self.assertEqual(self.db.execute('select count(*) from hotels').fetchone(),(2,))
 
     def test_audit(self):
         self.stays()

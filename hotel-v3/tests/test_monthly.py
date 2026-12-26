@@ -69,15 +69,15 @@ class Monthly(unittest.TestCase):
         self.stay("F", "2024-02-01", "2024-02-02", ["Japan"], hotel=2)
         self.stay("G", "2024-02-01", "2024-02-03", ["China"],
                   actual=("2024-03-01T15:00", "2024-03-03T09:00"))
-        total = self.report()["total"]["actual"]
+        total = self.report()["total"]
         self.assertEqual([total[k] for k in ("groups", "nights", "guests", "guest_nights")], [4, 5, 5, 8])
         self.assertEqual(total["nations"], {"Japan": [3, 5], "United States": [2, 3]})
         single = self.report(1)
         self.assertEqual(list(single["properties"]), ["1"])
-        self.assertEqual(single["total"]["actual"]["nights"], 3)
-        self.assertEqual(self.report(2, "2024-03")["total"]["actual"]["nights"], 2)
+        self.assertEqual(single["total"]["nights"], 3)
+        self.assertEqual(self.report(2, "2024-03")["total"]["nights"], 2)
 
-    def test_unconfirmed_stays_never_supply_actual_nights(self):
+    def test_single_count_with_partial_and_malformed_history(self):
         self.stay("P", "2024-02-27", "2024-03-01", ["China"], actual=("", ""))
         self.stay("Q", "2024-02-28", "2024-03-03", ["Japan"], actual=("2024-03-01T16:00", ""))
         self.stay("R", "2024-02-11", "2024-02-12", ["Japan"], actual=("2024-02-30T12:00", "2024-03-01T11:00"))
@@ -85,17 +85,16 @@ class Monthly(unittest.TestCase):
         self.stay("T", "2024-02-18", "2024-02-19", ["Japan"])
         self.stay("U", "2099-12-30", "2100-01-02", ["Japan"])
         report = self.report()
-        self.assertEqual(report["total"]["actual"]["groups"], 1)
-        plan = report["total"]["planned"]
-        self.assertEqual([plan[k] for k in ("groups", "nights", "guests", "guest_nights")], [3, 4, 3, 6])
+        self.assertNotIn("planned", report["total"])
+        stats = report["total"]
+        self.assertEqual([stats[k] for k in ("groups", "nights", "guests", "guest_nights")], [3, 5, 3, 5])
         issues = {r["reference"]: r["issues"] for r in report["review"].values()}
-        self.assertIn("missing_actual", issues["P"])
-        self.assertIn("missing_actual", issues["Q"])
-        self.assertIn("invalid_actual", issues["R"])
+        self.assertNotIn("P", issues)
+        self.assertNotIn("Q", issues)
+        self.assertNotIn("R", issues)
         self.assertIn("zero_nights", issues["S"])
         future = self.report(1, "2099-12")
-        self.assertEqual(future["total"]["actual"]["groups"], 0)
-        self.assertEqual(future["total"]["planned"]["nights"], 2)
+        self.assertEqual(future["total"]["nights"], 2)
 
     def test_review_for_unknown_occupants_duplicates_and_split_groups(self):
         self.stay("A", "2024-02-01", "2024-02-03", ["日本", ""], count=3, names=["  TEST One ", ""])
@@ -116,19 +115,19 @@ class Monthly(unittest.TestCase):
             self.assertIn("count_mismatch", issues[ref])
             self.assertIn("missing_nation", issues[ref])
         self.assertIn("missing_name", issues["A"])
-        stats = report["properties"]["1"]["actual"]
+        stats = report["properties"]["1"]
         self.assertEqual(stats["groups"], 6)  # Never merge automatically
         self.assertEqual(stats["guests"], 10)
         self.assertEqual(stats["nations"][""], [4, 6])
         self.assertEqual(stats["guest_nights"], sum(v[1] for v in stats["nations"].values()))
 
     def test_panel_filters_localizes_escapes_and_links_to_the_right_hotel(self):
-        self.stay("PA-001", "2024-02-01", "2024-02-04", ["US", "<b>Text</b>"], actual=("", ""))
+        self.stay("PA-001", "2024-02-01", "2024-02-04", ["US", "<b>Text</b>"], count=3, actual=("", ""))
         self.stay("PB-002", "2024-02-17", "2024-02-19", [""], hotel=2)
         for lang, labels in {
-                "zh": ["实际住宿", "计划住宿", "登记组数", "美国", "人工核对"],
-                "ja": ["宿泊実績", "宿泊予定", "宿泊日数", "宿泊者数", "延べ宿泊者数", "アメリカ"],
-                "en": ["Actual stays", "Planned stays", "Guest-nights", "United States", "Manual review"]}.items():
+                "zh": ["住宿汇总", "登记组数", "美国", "人工核对"],
+                "ja": ["宿泊集計", "宿泊日数", "宿泊者数", "延べ宿泊者数", "アメリカ"],
+                "en": ["Stay summary", "Guest-nights", "United States", "Manual review"]}.items():
             page = self.invoke("monthly_panel(1);", "month=2024-02&lang=" + lang).decode()
             for label in labels + ['name="month"', 'name="hotel_id"', 'name="scope"', 'name="xlsx"',
                                    "PA-001", "&lt;b&gt;Text&lt;/b&gt;", "=A&amp;B&lt;test&gt;"]:
@@ -154,7 +153,7 @@ class Monthly(unittest.TestCase):
         self.assertNotIn(b"UNSAFE", out)
 
     def test_xlsx_download_includes_numeric_data_labeled_sheets_and_no_formulas(self):
-        self.stay("=SUM(1,2)", "2024-01-31", "2024-02-04", ["=1+1", "US"], actual=("", ""))
+        self.stay("=SUM(1,2)", "2024-01-31", "2024-02-04", ["=1+1", "US"], names=["", "PRIVATE"], actual=("", ""))
         self.stay("PB", "2024-02-28", "2024-03-03", ["Japan"], hotel=2)
         cmd = 'monthly_download(1);echo "UNSAFE";'
         q = "month=2024-02&lang=en&scope=all&xlsx=1"
@@ -165,7 +164,7 @@ class Monthly(unittest.TestCase):
             self.assertIsNone(z.testzip())
             parts = {p: ET.fromstring(z.read(p)) for p in z.namelist()}
             sheets = parts["xl/workbook.xml"].findall(".//{*}sheet")
-            self.assertEqual([s.attrib["name"] for s in sheets], ["Actual stays", "Planned stays (unconfirmed)",
+            self.assertEqual([s.attrib["name"] for s in sheets], ["Stay summary",
                 "Nationality", "Manual review", "Counting rules"])
             for part in parts.values():
                 self.assertIsNone(part.find(".//{*}f"))
@@ -175,11 +174,10 @@ class Monthly(unittest.TestCase):
                 return [[int(c.find("{*}v").text) if c.find("{*}v") is not None else "".join(c.itertext())
                          for c in row.findall("{*}c")] for row in rows]
             self.assertIn("2024-02", sheet(1)[0][0])
-            self.assertEqual(sheet(1)[2][1:], [1, 2, 1, 2])
-            self.assertEqual(sheet(2)[2][1:], [1, 3, 2, 6])
-            self.assertIn("=1+1", [r[2] for r in sheet(3)[2:]])
-            self.assertIn("=SUM(1,2)", sheet(4)[2])
-            self.assertIn("not a booking count", sheet(5)[2][0])
+            self.assertEqual([r[1:] for r in sheet(1)[2:]], [[2,5,3,8], [1,3,2,6], [1,2,1,2]])
+            self.assertIn("=1+1", [r[1] for r in sheet(2)[2:]])
+            self.assertIn("=SUM(1,2)", sheet(3)[2])
+            self.assertIn("not a booking count", sheet(4)[2][0])
         self.assertFalse(list((self.root / "private").glob("monthly-*")))
         self.assertNotIn(b"PK", self.invoke(cmd, q, auth=False))
         self.assertIn(b"Invalid month or property", self.invoke(cmd, "month=bad&lang=en"))
@@ -192,12 +190,11 @@ class Monthly(unittest.TestCase):
         self.db.execute("UPDATE bookings SET arrival='', departure='' WHERE reference='BAD-B'")
         self.db.execute("UPDATE bookings SET arrival='', departure='', created_at='2024-02-03' WHERE reference='BAD-C'")
         report = self.report()
-        self.assertEqual(report["total"]["actual"]["nights"], 0)
-        self.assertEqual(report["total"]["planned"]["nights"], 0)
+        self.assertEqual(report["total"]["nights"], 0)
         self.assertEqual(len(report["review"]), 2)
         self.assertEqual({row["reference"] for row in report["review"].values()}, {"BAD-A", "BAD-B"})
         for row in report["review"].values():
-            self.assertIn("invalid_plan", row["issues"])
+            self.assertIn("invalid_period", row["issues"])
             self.assertEqual(row["mode"], "excluded")
 
     def test_full_month_and_year_boundary_for_separate_scopes(self):
@@ -205,17 +202,17 @@ class Monthly(unittest.TestCase):
         self.stay("CHECKOUT", "2023-12-30", "2024-01-01", ["Japan"])
         self.stay("SCHEDULE", "2024-01-29", "2024-02-02", ["UK"], actual=("", ""))
         january = self.report(1, "2024-01")["total"]
-        self.assertEqual(january["actual"]["groups"], 1)
-        self.assertEqual(january["actual"]["nights"], 31)
-        self.assertEqual(january["actual"]["guest_nights"], 62)
-        self.assertEqual(january["planned"]["nations"], {"United Kingdom": [1, 3]})
+        self.assertEqual(january["groups"], 2)
+        self.assertEqual(january["nights"], 31)
+        self.assertEqual(january["guest_nights"], 65)
+        self.assertEqual(january["nations"]["United Kingdom"], [1, 3])
         no_stays = self.report(2, "2024-01")["total"]
-        for stats in no_stays.values():
-            self.assertEqual([stats[k] for k in ("groups", "nights", "guests", "guest_nights")], [0, 0, 0, 0])
+        stats = no_stays
+        self.assertEqual([stats[k] for k in ("groups", "nights", "guests", "guest_nights")], [0, 0, 0, 0])
         xlsx = self.invoke('monthly_download(2);', "month=2024-01&hotel_id=2&lang=ja&xlsx=1")
         with zipfile.ZipFile(io.BytesIO(xlsx)) as z:
-            self.assertNotIn(b"SCHEDULE", z.read("xl/worksheets/sheet4.xml"))
-            self.assertIn("宿泊実績", z.read("xl/workbook.xml").decode())
+            self.assertNotIn(b"SCHEDULE", z.read("xl/worksheets/sheet3.xml"))
+            self.assertIn("宿泊集計", z.read("xl/workbook.xml").decode())
             self.assertNotIn("全施設合計", z.read("xl/worksheets/sheet1.xml").decode())
 
 

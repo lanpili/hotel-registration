@@ -22,13 +22,13 @@ function hotel_contact_footer(bool $showMap=true, bool $showAddress=true): void 
     try{$map=google_map_url($map);$embed=google_map_url($embed,true);}catch(Throwable $error){$map='';$embed='';}
     if($address===''&&$phone===''&&$map===''&&$embed==='')return;
     echo '<section class="hotel-contact card" aria-label="'.e(t('酒店信息')).'"><h2>'.e(t('酒店信息')).'</h2><div class="hotel-contact-details">';
-    if($address!=='')echo '<p><strong>'.e(t('酒店地址')).'</strong> '.($map!==''?'<a href="'.e($map).'" target="_blank" rel="noopener">'.e($address).'</a>':e($address)).'</p>';
+    if($address!=='')echo '<p><strong>'.e(t('酒店地址')).'</strong> '.($map!==''?'<a href="'.e($map).'" target="_blank" rel="noopener noreferrer">'.e($address).'</a>':e($address)).'</p>';
     if($phone!==''){
         $dial=preg_replace('/[^0-9+]/','',$phone);
         echo '<p><strong>'.e(t('酒店电话')).'</strong> '.($dial!==''?'<a href="tel:'.e($dial).'">'.e($phone).'</a>':e($phone)).'</p>';
     }
-    if($map!=='')echo '<a class="button secondary" href="'.e($map).'" target="_blank" rel="noopener">'.e(t('在Google地图中打开')).'</a>';
+    if($map!=='')echo '<a class="button secondary" href="'.e($map).'" target="_blank" rel="noopener noreferrer">'.e(t('在Google地图中打开')).'</a>';
     echo '</div>';
-    if($embed!=='')echo '<iframe class="hotel-map" src="'.e($embed).'" title="'.e(t('酒店地图')).'" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>';
+    if($embed!=='')echo '<iframe class="hotel-map" src="'.e($embed).'" title="'.e(t('酒店地图')).'" loading="lazy" referrerpolicy="no-referrer" allowfullscreen></iframe>';
     echo '</section>';
 }

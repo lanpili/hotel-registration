@@ -17,8 +17,6 @@ function rt(string $zh): string {
       '请上传该住客自己的护照副本。'=>['この宿泊者本人の旅券の写しをアップロードしてください。','Upload a passport copy for this guest.'],
       '即使上传护照，也请填写此人的姓名和国籍。'=>['旅券の写しをアップロードする場合も、本人の氏名と国籍を入力してください。','Enter this guest’s name and nationality even when uploading a passport copy.'],
       '国籍与居住及护照情况不一致，请检查这两项。'=>['国籍と居住地・旅券の区分が一致しません。この2項目をご確認ください。','Nationality does not match the residence/passport selection. Check both fields.'],
-      '实际到达时间'=>['実際の到着日時','Actual arrival'],
-      '实际离开时间'=>['実際の出発日時','Actual departure'],
       '待确认'=>['要確認','Needs review'],
       '护照副本参照'=>['旅券写し参照','See passport copy'],
       '住宿者'=>['宿泊者','Guest'],
@@ -26,7 +24,7 @@ function rt(string $zh): string {
       '文件归属'=>['ファイルの対象者','Document owner'],
       '重新关联文件'=>['ファイルの紐づけを変更','Reassign document'],
       '请选择有效的起止日期。'=>['有効な開始日・終了日を指定してください。','Choose valid start and end dates.'],
-      '预计时间并不代表已入住，导出前请确认实际住宿。'=>['予定日時だけでは宿泊の確認になりません。出力前に実際の宿泊状況をご確認ください。','Scheduled times do not confirm a stay. Verify actual stays before export.'],
+      '导出前请核对住宿日期，删除取消或未入住的登记。'=>['出力前に宿泊日を確認し、キャンセル・不泊の登録を削除してください。','Verify dates and remove cancelled or no-show registrations before export.'],
       '开始日期'=>['開始日','Start date'],
       '结束日期'=>['終了日','End date'],
       '打印'=>['印刷','Print'],
@@ -66,11 +64,36 @@ function save_roster_guest(int $booking,array $data,?int $id=null): int {
     query("INSERT INTO guests(booking_id,$columns) VALUES(:booking,$params)",array_merge($data,['booking'=>$booking]));
     return $db->lastInsertRowID();
 }
-function roster_datetime(array $data,string $key): string {
-    $value=input($data,$key,16);
+// Keep legacy columns intact. A partial correction can reuse the other endpoint
+// only if the resulting interval is valid. Never mix in a malformed pair.
+function roster_period(array $row): array {
+    $a=$row['actual_arrival'];$b=$row['actual_departure'];
+    if($a!==''||$b!==''){
+        $a=$a===''?$row['arrival']:$a;
+        $b=$b===''?$row['departure']:$b;
+        if(roster_valid_time($a)&&roster_valid_time($b)&&$a<$b)return [$a,$b];
+    }
+    return [$row['arrival'],$row['departure']];
+}
+
+function roster_valid_time(string $value): bool {
+    if(!preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\z/',$value))return false;
     $date=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$value);
-    if($value!==''&&(!$date||$date->format('Y-m-d\TH:i')!==$value))throw new RuntimeException(t('输入内容过长或格式错误。'));
-    return $value;
+    return $date&&$date->format('Y-m-d\TH:i')===$value;
+}
+
+// Project the same dates before filtering, sorting and pagination.
+function roster_bookings_sql(): string {
+    global $db;
+    static $registered=null;
+    if($registered!==$db){
+        $db->createFunction('stay_time',static function($index,$arrival,$departure,$actual_arrival,$actual_departure){
+            return roster_period(compact('arrival','departure','actual_arrival','actual_departure'))[$index];
+        },5,SQLITE3_DETERMINISTIC);
+        $registered=$db;
+    }
+    return '(SELECT *,stay_time(0,arrival,departure,actual_arrival,actual_departure) AS stay_in,
+                      stay_time(1,arrival,departure,actual_arrival,actual_departure) AS stay_out FROM bookings)';
 }
 function roster_mode_field(string $name,string $value='',bool $required=false): void {
     echo '<label class="field"><span>'.e(rt('居住及护照情况')).($required?' <b>*</b>':'').'</span><select name="'.e($name).'"'.($required?' required':'').'>';

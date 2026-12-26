@@ -1,21 +1,23 @@
 const cards=[], saveFiles=document.getElementById('saveFiles');
-const draftStatus=document.getElementById('draftStatus'),draftKey='hotel-registration:'+form.elements.hotel.value,draftTtl=24*60*60*1000;
+const invitationScope=form.dataset.scope;
+const draftStatus=document.getElementById('draftStatus'),draftKey=invitationScope||'hotel-registration:'+form.elements.hotel.value,draftTtl=24*60*60*1000;
 const tokenFields=['reference','form_issued_at','form_signature'];
 const checkButton=document.getElementById('checkReceipt');
 let pending=null;
-// When IndexedDB is blocked, keep only a signed receipt lookup in this tab.
+// Invited guests may share a device. Never restore or persist their draft,
+// just the same tab-local receipt lookup used when IndexedDB is blocked.
 // Never put names, form fields or document data in Web Storage.
 const receiptKey=draftKey+':receipt';
 let receiptOnly=false;
 async function loadLocalState(){
     let saved=null;
     try{saved=sessionStorage.getItem(receiptKey);}catch{/* IndexedDB may still work. */}
-    if(!saved){
+    if(!saved&&!invitationScope){
         try{return await readDraft();}catch{/* Try the per-tab store below. */}
     }
     receiptOnly=true;
     saveFiles.checked=false;
-    draftStatus.textContent=copy.receiptOnly;
+    draftStatus.textContent=invitationScope?'':copy.receiptOnly;
     if(!saved)return null;
     const item=JSON.parse(saved);
     return {version:2,savedAt:item.savedAt,pending:item.pending,guests:[]};
@@ -36,7 +38,7 @@ async function readDraft(){const db=await openDraftDb();return new Promise((reso
 // resurrect cleared files or replace a pending request from another tab.
 const tabId=form.elements.reference.value;
 let revision=null, sequence=0;
-const channel=typeof BroadcastChannel==='function' ? new BroadcastChannel(draftKey) : null;
+const channel=!invitationScope&&typeof BroadcastChannel==='function' ? new BroadcastChannel(draftKey) : null;
 async function writeDraft(value,force=false){
     if(receiptOnly){
         if(!value)sessionStorage.removeItem(receiptKey);
@@ -137,7 +139,7 @@ async function saveDraft(){
     const hasContent=Object.values(value.booking).some(text=>text!=='')||value.guests.some(guest=>Object.values(guest.fields).some(text=>text!=='')||guest.files.length>0);
     if(!hasContent&&!pending){await deleteDraft();return;}
     await writeDraft(value);
-    if(generation===epoch)draftStatus.textContent=receiptOnly?copy.receiptOnly:copy.draftSaved;
+    if(generation===epoch)draftStatus.textContent=invitationScope?'':(receiptOnly?copy.receiptOnly:copy.draftSaved);
 }
 async function restoreDraft(){
     const generation=epoch;
@@ -278,7 +280,11 @@ document.getElementById('saveReceipt').addEventListener('click',()=>{
     link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 });
-async function received(reference){
+async function received(reference,party){
+    if(invitationScope&&party){
+        document.getElementById('partyProgress').textContent=copy.party.replace('{done}',party.done).replace('{total}',party.total).replace('{left}',party.left);
+        document.querySelector('#success a').hidden=!party.left;
+    }
     draftDisabled=true;
     resetDraft();
     try{await deleteDraft();channel?.postMessage('clear');document.getElementById('draftBox').hidden=true;}
@@ -294,13 +300,14 @@ async function checkReceipt(){
     busy(true);
     try{
         const body=new URLSearchParams({...pending.token,action:'status',hotel:form.elements.hotel.value,lang:form.elements.lang.value});
+        if(invitationScope)body.set('r',form.elements.r.value);
         const response=await fetch(form.action,{method:'POST',body});
         const result=await response.json();
         if(generation!==epoch)return;
         if(!response.ok||!result.ok){showError(result.error||copy.unconfirmed);return;}
         if(!result.received){showError(copy.notReceived);return;}
         if(pending.changed){showError(copy.conflict+' '+result.reference);return;}
-        await received(result.reference);
+        await received(result.reference,result.party);
     }catch{if(generation===epoch)showError(copy.unconfirmed);}
     finally{busy(false);}
 }
@@ -394,7 +401,7 @@ form.addEventListener('submit',async event=>{
         const response=await fetch(form.action,{method:'POST',body:data});
         const result=await response.json();
         if(!response.ok||!result.ok){showError(result.error||copy.unconfirmed);return;}
-        await received(result.reference);
+        await received(result.reference,result.party);
     }catch{showError(copy.unconfirmed);}
     finally{busy(false);clearButton.disabled=false;button.textContent=copy.submit;}
 });

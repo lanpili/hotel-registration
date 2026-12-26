@@ -81,6 +81,36 @@ $hotelId=(int)($_GET['hotel_id']??$_POST['hotel_id']??($adminContext?($_SESSION[
 $defaultHotelId=(int)setting('default_hotel_id');
 $currentHotel=$slug!==''?(rows('SELECT * FROM hotels WHERE slug=:slug',['slug'=>$slug])[0]??null):($hotelId? (rows('SELECT * FROM hotels WHERE id=:id',['id'=>$hotelId])[0]??null):($adminContext?null:(rows('SELECT * FROM hotels WHERE id=:id',['id'=>$defaultHotelId])[0]??null)));
 $scriptName=basename((string)($_SERVER['SCRIPT_NAME']??''));
+require_once __DIR__.'/invitations.php';
+$invitation=null;
+$hasInvitation=array_key_exists('r',$_GET)||array_key_exists('r',$_POST);
+if($hasInvitation&&in_array($scriptName,['index.php','index','submit.php','submit'],true)){
+    header('Referrer-Policy: no-referrer');
+    header('X-Robots-Tag: noindex, nofollow, noarchive');
+    header('Cache-Control: private, no-store');
+    $isSubmission=in_array($scriptName,['submit.php','submit'],true);
+    $linkCode=$isSubmission?($_POST['r']??null):($_GET['r']??null);
+    if(is_string($linkCode)&&$linkCode!==''&&!array_key_exists('hotel',$_GET)&&!array_key_exists('hotel_id',$_GET)
+        &&!array_key_exists('hotel_id',$_POST)&&!($isSubmission&&array_key_exists('r',$_GET))){
+        $invitation=invitation_resolve($linkCode);
+    }
+    $currentHotel=$invitation?rows('SELECT * FROM hotels WHERE id=:id AND active=1',['id'=>(int)$invitation['hotel_id']])[0]??null:null;
+    if(!$currentHotel){
+        require_once __DIR__.'/languages.php';
+        $code=guest_language_code($_POST['lang']??null)??guest_language_code($_COOKIE['hotel_guest_lang']??null)
+            ??guest_language_code($_GET['lang']??null)??guest_browser_language($_SERVER['HTTP_ACCEPT_LANGUAGE']??'');
+        $text=match($code){
+            'zh'=>'登记链接已失效，请联系住宿方。','zh-TW'=>'登記連結已失效，請聯絡住宿方。',
+            'ja'=>'この登録リンクは無効です。宿泊施設にお問い合わせください。',
+            'ko'=>'등록 링크가 유효하지 않습니다. 숙소에 문의해 주세요.',
+            default=>'This registration link is no longer valid. Please contact your host.'};
+        http_response_code(410);
+        header('Content-Language: '.($code==='zh'?'zh-CN':$code));
+        if($isSubmission){header('Content-Type: application/json; charset=utf-8');exit(json_encode(['ok'=>false,'error'=>$text],JSON_UNESCAPED_UNICODE));}
+        exit('<!doctype html><html lang="'.e($code).'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.e($text).'</title><main style="font:18px/1.6 system-ui;padding:8vw">'.e($text).'</main></html>');
+    }
+}
+
 if(!$currentHotel&&in_array($scriptName,['index.php','submit.php'],true)){http_response_code(404);exit('Hotel not found');}
 if(!$currentHotel)$currentHotel=rows('SELECT * FROM hotels WHERE id=:id',['id'=>$defaultHotelId])[0]??['id'=>0,'name'=>'','slug'=>'','address'=>'','phone'=>'','map_url'=>'','map_embed'=>'','active'=>0,'folder_key'=>''];
 function hotels(): array { return rows('SELECT * FROM hotels ORDER BY id'); }

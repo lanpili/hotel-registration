@@ -18,6 +18,19 @@ M = 1024**2
 STORED = '20260101-101010-' + 'a'*32 + '.pdf'
 
 
+def downgrade_to_schema_three(db):
+    # Remove the new FK and its indexes before running real forward migrations.
+    indexes = db.execute("""SELECT name FROM sqlite_master WHERE type='index'
+                            AND tbl_name='bookings' AND sql LIKE '%invitation_id%'""").fetchall()
+    for (name,) in indexes:
+        db.execute(f'DROP INDEX "{name}"')
+    db.executescript("""
+        ALTER TABLE bookings DROP COLUMN invitation_id;
+        DROP TABLE invitations;
+        UPDATE app_meta SET value='3' WHERE key='schema_version';
+    """)
+
+
 class Backup(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -326,6 +339,7 @@ class Backup(unittest.TestCase):
             previous.write_bytes(z.read('hotel.sqlite'))
         old = sqlite3.connect(previous)
         self.addCleanup(old.close)
+        downgrade_to_schema_three(old)
         old.executescript("""
             DROP INDEX bookings_checkout; DROP INDEX outbox_created;
             DROP TABLE admin_audit; ALTER TABLE bookings DROP COLUMN submission_hash;

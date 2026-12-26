@@ -10,7 +10,8 @@ import tempfile
 import zipfile
 
 BASES = [('3.1.8','5182f29560678fa745de84c8f046f90f933d8a80','2'),
-         ('3.5.0','34cc4d43058b7d822089367d6a2845b2fd24d93f','3')]
+         ('3.5.0','34cc4d43058b7d822089367d6a2845b2fd24d93f','3'),
+         ('3.5.1','eca41dc9e5969695e61ece8879cffc958c7c02a1','3')]
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1]).resolve()
 feed = json.loads((OUT / 'latest.json').read_text())
@@ -23,7 +24,7 @@ with zipfile.ZipFile(package) as archive:
     manifest = json.loads(archive.read('manifest.json'))
     assert manifest['version'] == version
     allowed = set(manifest['files'])
-    assert {'desk.php','orders.php','orders_panel.php','orders_import.php','monthly.php','languages.php','assets/desk.css'} <= allowed
+    assert {'invitations.php','invitation_api.php','desk.php','orders.php','orders_panel.php','orders_import.php','monthly.php','languages.php','assets/desk.css'} <= allowed
     assert set(archive.namelist()) == {'manifest.json'} | {'payload/'+n for n in allowed}
     for name in allowed:
         assert not name.startswith(('private/', 'tests/'))
@@ -43,7 +44,7 @@ with tempfile.TemporaryDirectory() as clean:
         "$_SERVER['REQUEST_METHOD']='GET';$_SERVER['SCRIPT_NAME']='admin.php';require 'admin.php';"],cwd=fresh,capture_output=True,text=True)
     assert not start.returncode and not start.stderr and 'value="setup"' in start.stdout, start.stderr[:500]
     with sqlite3.connect(fresh/'private/hotel.sqlite') as db:
-        for table in ('hotels','bookings','guests','admins','files','admin_audit'):
+        for table in ('hotels','bookings','guests','admins','files','admin_audit','invitations'):
             assert db.execute('SELECT count(*) FROM '+table).fetchone()==(0,)
         assert db.execute('PRAGMA integrity_check').fetchone()==('ok',)
     db.close()
@@ -86,14 +87,14 @@ def upgrade(tmp, old, base, schema):
     with sqlite3.connect(db) as conn:
         assert conn.execute('PRAGMA integrity_check').fetchone()==('ok',)
         assert not conn.execute('PRAGMA foreign_key_check').fetchall()
-        assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==('3',)
-        assert conn.execute('select reference,submission_hash from bookings').fetchone()==('Example',None)
+        assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==('4',)
+        assert conn.execute('select reference,submission_hash,invitation_id from bookings').fetchone()==('Example',None,None)
         assert conn.execute('select name from guests').fetchone()==('Demo',)
         assert conn.execute('select count(*) from integration_changes').fetchone()==(1,)
         assert conn.execute("select value from settings where key='integration_api'").fetchone()==('1',)
         assert conn.execute('select count(*) from integration_outbox').fetchone()==(0,)
     conn.close()
-    assert len(list((site/'private/migration-snapshots').glob('schema-2-*.sqlite')))==int(schema=='2')
+    assert len(list((site/'private/migration-snapshots').glob(f'schema-{schema}-*.sqlite')))==1
     for name in allowed:
         assert (site/name).read_bytes()==(ROOT/'hotel-v3'/name).read_bytes(),name
     for entry in ['orders_import.php','orders.php','orders_panel.php']:
@@ -109,7 +110,7 @@ def upgrade(tmp, old, base, schema):
             assert 'data-panel="records"' in html.stdout and 'Example' in html.stdout
         if view in ('monthly','settings','backup'):
             assert f'data-panel="{view}"' in html.stdout
-    print(f'{old} → {version}: {len(allowed)} OTA payloads, schema {schema} → 3, records, settings, marker, retired imports, {len(views)} admin routes OK')
+    print(f'{old} → {version}: {len(allowed)} OTA payloads, schema {schema} → 4, records, settings, marker, retired imports, {len(views)} admin routes OK')
 
 for old, base, schema in BASES:
     with tempfile.TemporaryDirectory() as tmp:

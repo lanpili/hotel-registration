@@ -7,6 +7,11 @@ function guest_text(string $zh,string $ja,string $en): string {
 
 function guest_messages(): array {
     $messages = [
+        'party'=>["已登记 {done}/{total} 人，剩余 {left} 人。", "{total}名中{done}名登録済み、残り{left}名です。", "Registered: {done}/{total} · Remaining: {left}"],
+        'split'=>["可分批登记。请选择本次登记人数。更改日期不会修改订单。", "分けて登録できます。今回登録する人数を選んでください。日付を変更しても予約は変更されません。", "You can register separately. Select how many people you’re registering now. Editing dates won’t change the reservation."],
+        'full'=>["人数已满。如需更正，请联系酒店。", "全員の登録が完了しました。訂正は宿泊施設にご連絡ください。", "All guests are registered. Contact the hotel for corrections."],
+        'privateLink'=>["本页不保存草稿或证件。提交后请勿关闭标签页，直到确认登记成功。", "下書きや書類は保存されません。送信後は受付確認までタブを閉じないでください。", "This page does not save drafts or documents on your device. Keep this tab open until submission is confirmed."],
+
         'switchWarning'=>['切换语言将重新载入页面，未暂存的资料或证件需要重新填写或选择。继续吗？','言語を変更するとページが再読み込みされます。未保存の情報や書類は再入力・再選択が必要です。続けますか？','Changing language reloads the page. Unsaved details and files will need to be entered or selected again. Continue?'],
         'receiptOnly'=>['无法暂存资料。本标签页仅保留回执查询凭据，请在确认登记前不要关闭。','入力内容は保存できません。このタブでは受付確認用の情報のみ保持します。受付確認まで閉じないでください。','Drafts unavailable. Only the receipt lookup is kept in this tab. Keep it open until registration is confirmed.'],
         'staleDraft' => ['此登记已在其他标签页更改，请刷新后核对。','別のタブで内容が変更されました。再読み込みして確認してください。','This draft changed in another tab. Reload to check the latest registration.'],

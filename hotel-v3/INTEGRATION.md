@@ -1,10 +1,38 @@
-# 登记对接 v3.5.1
+# 登记对接 v3.6.0
 
-与 3.1.8 保持相同的 API 版本和 Webhook 格式。已停用订单导入；现有酒店登记链接保持不变。切勿把 API Token、证件或订单文件写进公开仓库。新版后台日期查询默认为到店，历史包含离店日的模式为 `mode=related`，只读 API 没有改变。
+## 订单专用登记链接（可选）
+
+先打开后台完成 schema 4 迁移。历史记录优先使用有效的实际时间，缺失端沿用原日期；如果合成后的时间范围无效，就沿用原来的一对日期。仅在日期变化时追加纠正版本供增量查询，不补发 Webhook。原通用登记链接仍可用，订单链接不依赖 URL 重写，也不启用订单文件导入。
+
+**授权**：启用外部系统 API，签发仅限目标房源的 Token。所有请求必须使用 HTTPS 和 `Authorization: Bearer <API_TOKEN>`。写入默认关闭；另在 Web PHP 进程环境中配置 `ARASHI_INVITATION_KEY`（例如由 `openssl rand -hex 32` 单独生成，至少 32 字符，与 Token 不同），重载 PHP 后由可信订单服务器在 POST 的 `X-Invitation-Key` 请求头传入。此密钥为本安装共享的附加写入凭证，不能扩大 Token 的房源范围。移除环境变量并重载即可关闭写入；不需新增菜单。代理须传递这两个头并由服务端正确设置 HTTPS。不要将凭证、链接或查询串记入日志、前端代码或仓库。
+
+**创建或改期**：向安装目录下的 `invitation_api.php` 发送 POST，`Content-Type: application/json`，不带查询参数，正文不超过 4096 字节。例如：
+
+```json
+{"action":"upsert","hotel_id":1,"source":"ota","order_id":"001","arrival":"2099-01-01","departure":"2099-01-03","guest_count":4}
+```
+
+`hotel_id` 为正整数。`source` 和 `order_id` 为区分大小写的非个人标识字符串，各 1–128 个英文字母、数字或 `._:-`，保留前导零。仅传列出的字段，不传姓名、联系方式、房号或证件。`action` 默认 `upsert`，每次传完整住宿信息，东京日期 YYYY-MM-DD，离店晚于入住，订单总人数为 1–10000 的整数（每份登记仍限 1–10 人）。
+
+成功 HTTP 200，`success:true`，`data` 包含 `id`、`arrival`、`departure`、`guest_count`、`progress`、`status`、`revision`、`expires_at`（Unix 秒）。仅成功的有效 upsert 返回 `data.url`，为同源根相对路径，例如安装在 `/stay` 时为 `/stay/?r=<16位随机码>`，根目录为 `/?r=<16位随机码>`。用已配置的 HTTPS API 地址作基准解析，例如 `new URL(data.url, apiEndpoint)`，校验同源后私下发送给该订单住客。不要按请求 Host 或转发头拼接。链接是持有即用的凭证。
+
+同一 `(hotel_id,source,order_id)` 重试返回同一链接，初始版本 1；更改日期或人数时版本加一，不改已有登记。东京离店日次日 00:00 自动失效（`expired`），时间流逝和进度变化不增加版本。不能提交已过期的住宿期；改至有效住宿期可恢复原链接。停用房源期间链接不可用。
+
+**取消**：同一 POST 地址和双凭证，正文 `{"action":"cancel","hotel_id":1,"source":"ota","order_id":"001"}`。首次取消版本加一，重复取消幂等；`cancelled` 不可恢复，旧请求不能重新激活。重新预订使用新订单标识。
+
+**查询进度**：`GET invitation_api.php?hotel_id=1&source=ota&order_id=001`，仅需对应房源 Bearer，不返回链接。`progress` 是关联且未软删除的登记人数之和，不是表单数，也不做姓名去重。仅按成功响应判断，勿因查询失败自动催填。接口不返回住客个人资料。
+
+错误结构 `success:false`、`error.code`、`error.request_id`。400 参数不合法或住宿期已过，401 Token 无效，403 HTTPS、开关、房源或写入授权不足，404 订单不存在或房源不可用，405 方法不支持，409 已取消不可改或人数小于已登记人数，413 正文过大，429 超出每 Token 每分钟 120 次的共享额度，503 维护中。
+
+恢复备份会保留登记关联，但轮换所有专属链接，原链接失效。恢复后先核实外部订单状态、重新授权，再向仍然有效的订单签发并分发新链接。
+
+## 原登记查询与 Webhook
+
+原 API 版本和 Webhook 格式不变。后台日期查询默认为到店，历史包含离店日的模式为 `mode=related`。
 
 外部系统对接页可按待投递、等待、耗尽、已成功分页。近七天送达率按期间新建且已送达的非测试事件数 / 同期新建非测试事件总数计算。显示可重试时刻，并不代表已启用 Cron。后台提示曾失败未送达或积压超过 15 分钟的事件。成功记录默认永久保留；手动选 30 / 90 / 180 / 365 天后，登记记录、对接页或普通 CLI worker 每次至多清理 200 条过期已成功事件，不删除失败记录、增量版本或住客资料。`--check` 不会清理队列。
 
-3.1.8 可直接在线更新到 3.5.1，见 README 的停写、备份、迁移与回退步骤。以下 3.0.9 说明是历史迁移路径，当前目标结构是 **3**，不是 2。
+升级前见 README 的停写、备份、迁移与回退步骤。以下 3.0.9 说明是历史迁移路径，当前目标结构是 **4**。
 
 配置入口：管理员登录 → 系统设置 → 外部系统对接 → Webhook 设置指南。按第 1–4 步完成首次设置，第 5–7 步说明自动回复核验、接收端与代理、故障和补发。指南仅在后台渲染；接收端程序和订单系统需单独部署。
 
@@ -52,7 +80,7 @@ v3.1.7 沿用 schema 2。升级不会重置地址、密钥、Token 或队列。�
 
 ## Webhook
 
-HTTPS POST application/json。registration.created、registration.updated、registration.deleted、registration.restored 的 data 只含登记 ID、版本、网站房源、入住退房日期、实际人数及可选 previous。X-Arashi-Event 和 X-Arashi-Event-ID 与正文一致。验证 X-Arashi-Timestamp 的 Unix 秒时间窗（建议 300 秒），计算 hash_hmac('sha256', $timestamp . '.' . $rawBody, $secret)，加 sha256= 前缀后恒时比较 X-Arashi-Signature。按 event_id 幂等处理，重试保留原始正文并重新签名。webhook.test 只应答。
+HTTPS POST application/json。registration.created、registration.updated、registration.deleted、registration.restored 的 data 包含登记 ID、版本、网站房源、登记日期、人数及可选 previous。关联登记另含 `invitation`（`id`、`registered`、`expected`、`dates_changed`）。按登记编号授权回查有效详情可得 `invitation.source`、`order_id`、`status`。`arrival_at`、`departure_at` 采用统一登记日期时间，不表示已到店或退房。X-Arashi-Event 和 X-Arashi-Event-ID 与正文一致。验证 X-Arashi-Timestamp 的 Unix 秒时间窗（建议 300 秒），计算 hash_hmac('sha256', $timestamp . '.' . $rawBody, $secret)，加 sha256= 前缀后恒时比较 X-Arashi-Signature。按 event_id 幂等处理，重试保留原始正文并重新签名。webhook.test 只应答。
 
 Fictional test vector (secret `test-secret`, timestamp `1700000000`, body `{"version":"1.0","event_id":"demo-event","event":"webhook.test","timestamp":"2027-01-08T09:00:00+09:00","data":{"registration_id":"demo-001","revision":1,"hotel_id":2,"check_in":"2027-01-10","check_out":"2027-01-13","guest_count":2}}`): expected signature is `sha256=fb7891a98ec3a244a3cac462b1c1888887831bf8ebc4033d7ab4fc07db166210`. Reproduce by HMAC-SHA256 over UTF-8 bytes of `1700000000.` immediately followed by the exact JSON body, key `test-secret`.
 
@@ -68,6 +96,6 @@ PHP CLI 在 PATH，Python 3.11+ 安装 cryptography 和 requests 后从仓库根
     php hotel-v3/tests/targets.php
     python hotel-v3/tests/run.py
     php tools/build-release-v3.php
-    python tools/test-upgrade.py release/v3/online-v3-3.5.1
+    python tools/test-upgrade.py release/v3/online-v3-3.6.0
 
 run.py 使用临时 SQLite 和 PHP CLI 模拟请求，临时副本替换 DNS 固定地址连接本地 TLS 接收器，提前到期模拟补发。正式服务器路由、实际 CRON 和 Hermes 需另验。后续版本构建后只将 online-v3-X.Y.Z 下的 ZIP 和 latest.json 一次提交到 GitHub updates 分支。main 保存源代码。发布不会自动安装。

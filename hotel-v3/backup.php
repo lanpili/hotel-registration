@@ -94,9 +94,16 @@ function backup_locked(): string {
         $snapshot=backup_temp();
         $dest=new SQLite3($snapshot);
         $source=new SQLite3(DB_FILE,SQLITE3_OPEN_READONLY);
-        try{if(!$source->backup($dest))throw backup_failure();}
-        finally{$source->close();$dest->close();}
-        if(filesize($snapshot)!==$capacity['db'])throw backup_limit_error();
+        try{
+            $dest->enableExceptions(true);
+            if(!$source->backup($dest))throw backup_failure();
+            if(filesize($snapshot)!==$capacity['db'])throw backup_limit_error();
+            // Keep order associations, never live bearer links. Rebuild to remove
+            // token bytes from free pages and indexes, even after cancellations.
+            $dest->exec("UPDATE invitations SET token='!' || id; VACUUM");
+        }finally{$source->close();$dest->close();}
+        clearstatcache(true,$snapshot);
+        if(filesize($snapshot)>BACKUP_DB)throw backup_limit_error();
         $zip=new ZipArchive();
         if($zip->open($zipPath,ZipArchive::OVERWRITE)!==true||!$zip->addFile($snapshot,'hotel.sqlite'))throw backup_failure();
         $files=$db->query(BACKUP_DOCUMENTS);
@@ -119,7 +126,7 @@ function backup_locked(): string {
     }finally{if(isset($snapshot))unlink($snapshot);}
 }
 
-const BACKUP_TABLES = ['settings','admins','hotels','bookings','guests','files','integration_tokens',
+const BACKUP_TABLES = ['settings','admins','hotels','invitations','bookings','guests','files','integration_tokens',
     'integration_settings','integration_outbox','integration_revisions','integration_rate','integration_changes'];
 
 function backup_upload(array $upload): string {
@@ -279,8 +286,14 @@ function backup_apply(ZipArchive $zip,SQLite3 $check,string $snapshot,int $total
             foreach(array_reverse(BACKUP_TABLES) as $table)$db->exec('DELETE FROM main.'.$table);
             foreach(BACKUP_TABLES as $table){
                 if(in_array($table,['integration_tokens','integration_outbox','integration_rate'],true))continue;
-                $columns=implode(',',array_column(rows('PRAGMA main.table_info('.$table.')'),'name'));
-                $db->exec('INSERT INTO main.'.$table.' SELECT '.$columns.' FROM restored.'.$table);
+                $columns=array_column(rows('PRAGMA main.table_info('.$table.')'),'name');
+                if($table==='invitations'){
+                    // Ignore even valid-looking archived tokens: a restore must not
+                    // revive a cancelled link or bind it to a reused order ID.
+                    $db->createFunction('backup_new_token',static fn()=>strtr(base64_encode(random_bytes(12)),'+/','-_'),0);
+                    $columns[array_search('token',$columns,true)]='backup_new_token()';
+                }
+                $db->exec('INSERT INTO main.'.$table.' SELECT '.implode(',',$columns).' FROM restored.'.$table);
             }
             $db->exec("DELETE FROM main.settings WHERE key LIKE 'integration_%'");
             $merge=' ON CONFLICT(day) DO UPDATE SET last_number=MAX(last_number,excluded.last_number)';

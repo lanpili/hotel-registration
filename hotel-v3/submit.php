@@ -5,6 +5,12 @@ require_once __DIR__ . '/guest_messages.php';
 require_once __DIR__ . '/integration.php';
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
+function party_result(?array $invitation): array {
+    if(!$invitation)return [];
+    $total=(int)$invitation['guest_count'];
+    $done=invitation_progress((int)$invitation['id']);
+    return ['party'=>['done'=>$done,'total'=>$total,'left'=>max(0,$total-$done)]];
+}
 $saved=[]; $transaction=false; $failureCode='unexpected';
 try {
     if ($_SERVER['REQUEST_METHOD']!=='POST') { $failureCode='method_not_post';http_response_code(405);throw new RuntimeException(t('页面已失效，请刷新后重试。')); }
@@ -18,17 +24,18 @@ try {
     $requestKey=input($_POST,'reference',32);
     $issuedAtValue=input($_POST,'form_issued_at',12);
     $signature=input($_POST,'form_signature',64);
-    if(!ctype_digit($issuedAtValue)||!valid_registration_form_token($requestKey,(int)$hotel['id'],(int)$issuedAtValue,$signature))throw new RuntimeException(t('页面已失效，请刷新后重试。'));
+    if(!ctype_digit($issuedAtValue)||!valid_registration_form_token($requestKey,(int)$hotel['id'],(int)$issuedAtValue,$signature,null,$invitation))throw new RuntimeException(t('页面已失效，请刷新后重试。'));
+    $invitationId=$invitation['id']??null;
     $existing=registration_by_key($requestKey);
     if(($_POST['action']??'')==='status'){
-        $allowed=['hotel','lang','reference','form_signature','form_issued_at','action'];
+        $allowed=['hotel','lang','reference','form_signature','form_issued_at','action','r'];
         if($_FILES || array_diff(array_keys($_POST),$allowed) ||
-           ($existing && ($existing['hotel_id']!==(int)$hotel['id'] || $existing['deleted_at']!==null))){
+           ($existing && ($existing['invitation_id']!==$invitationId || $existing['hotel_id']!==(int)$hotel['id'] || $existing['deleted_at']!==null))){
             throw new RuntimeException(t('页面已失效，请刷新后重试。'));
         }
         $result=['ok'=>true,'received'=>$existing!==null];
         if($existing)$result['reference']=$existing['reference'];
-        echo json_encode($result);exit;
+        echo json_encode($result+party_result($invitation));exit;
     }
     $failureCode='form_validation';
     [$arrival,$departure]=dates($_POST);
@@ -56,22 +63,41 @@ try {
     $submissionHash=registration_submission_hash((int)$hotel['id'],$arrival,$departure,$remarks,$valid,$uploads);
     $failureCode='database_write';
     $db->exec('BEGIN IMMEDIATE');$transaction=true;
+    // Validation and uploads may outlive a cancellation or reservation change.
+    if($invitation){
+        $fresh=invitation_resolve($_POST['r']);
+        if(!$fresh || $fresh['id']!==$invitationId || $fresh['hotel_id']!==$hotel['id'] ||
+           $fresh['revision']!==$invitation['revision']){
+            http_response_code(410);
+            throw new RuntimeException(t('页面已失效，请刷新后重试。'));
+        }
+    }
     // Another request can commit during validation or file hashing.
     $existing=registration_by_key($requestKey);
     if($existing){
-        if($existing['hotel_id']!==(int)$hotel['id'] || $existing['deleted_at']!==null ||
+        if($existing['invitation_id']!==$invitationId || $existing['hotel_id']!==(int)$hotel['id'] || $existing['deleted_at']!==null ||
            !hash_equals((string)$existing['submission_hash'],$submissionHash)){
             throw new RuntimeException(guest_messages()['conflict']);
         }
         $db->exec('ROLLBACK');$transaction=false;
-        echo json_encode(['ok'=>true,'reference'=>$existing['reference']]);exit;
+        echo json_encode(['ok'=>true,'reference'=>$existing['reference']]+party_result($invitation));exit;
+    }
+    // Check capacity only for new submissions, under the same lock as INSERT.
+    if($invitation){
+        $failureCode='invitation_capacity';
+        if(invitation_progress($invitationId)+$guestCount>(int)$fresh['guest_count']){
+            http_response_code(409);
+            throw new RuntimeException(t('页面已失效，请刷新后重试。'));
+        }
+        $failureCode='database_write';
     }
     $submittedAt=new DateTimeImmutable('now');
     $reference=next_booking_reference($submittedAt->format('Ymd'));
-    query('INSERT INTO bookings(reference,arrival,departure,remarks,created_at,guest_count,request_key,hotel_id,submission_hash) VALUES(:reference,:arrival,:departure,:remarks,:created,:count,:key,:hotel,:hash)', ['hash'=>$submissionHash,'reference'=>$reference,'arrival'=>$arrival,'departure'=>$departure,'remarks'=>$remarks,'created'=>$submittedAt->format('c'),'count'=>$guestCount,'key'=>$requestKey,'hotel'=>(int)$hotel['id']]);
+    query('INSERT INTO bookings(reference,arrival,departure,remarks,created_at,guest_count,request_key,hotel_id,submission_hash,invitation_id) VALUES(:reference,:arrival,:departure,:remarks,:created,:count,:key,:hotel,:hash,:invitation)', ['invitation'=>$invitationId,'hash'=>$submissionHash,'reference'=>$reference,'arrival'=>$arrival,'departure'=>$departure,'remarks'=>$remarks,'created'=>$submittedAt->format('c'),'count'=>$guestCount,'key'=>$requestKey,'hotel'=>(int)$hotel['id']]);
     $bookingId=$db->lastInsertRowID();
     foreach($valid as $index=>$guest)store_uploads($uploads[$index],save_roster_guest($bookingId,$guest),$saved,(int)$hotel['id']);
     $event=integration_emit('registration.created',(int)$bookingId);
+    $party=party_result($invitation);
     $db->exec('COMMIT');$transaction=false;
 }catch(Throwable $error){
     if($transaction)$db->exec('ROLLBACK');
@@ -93,4 +119,4 @@ if($event!==null){
     require_once __DIR__.'/delivery.php';
     delivery_on_commit($event);
 }
-echo json_encode(['ok'=>true,'reference'=>$reference]);
+echo json_encode(['ok'=>true,'reference'=>$reference]+$party);

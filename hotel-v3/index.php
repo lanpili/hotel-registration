@@ -3,13 +3,19 @@ require __DIR__ . '/app.php';
 require_once __DIR__ . '/uploads.php';
 require_once __DIR__ . '/guest_messages.php';
 $guestText=guest_messages();
-if((int)current_hotel()['active']!==1){
-    http_response_code(410);
-    head('入住登记');
-    notice(t('此酒店当前已暂停登记，请联系酒店。'),true);
+$continueUrl=hotel_url(current_hotel());
+if($invitation){
+    $continueUrl='?'.http_build_query(['r'=>$_GET['r'],'lang'=>$lang]);
+    $registered=invitation_progress((int)$invitation['id']);
+    $total=(int)$invitation['guest_count'];
+    $remaining=max(0,$total-$registered);
+    $limit=min(10,$remaining);
+    $scope='hotel-registration:'.current_hotel()['slug'].':'.hash('sha256',$_GET['r'].':'.$invitation['revision']);
+}
+function guest_static_footer(): never {
     ?>
     <script>
-    // Paused pages have no form or guest.js. Remember only a manual switch before navigation.
+    // Static pages do not load guest.js. Remember only a manual switch before navigation.
     for(const link of document.querySelectorAll('.guest-site .languages a')){
         link.addEventListener('click',event=>{
             if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;
@@ -25,25 +31,60 @@ if((int)current_hotel()['active']!==1){
     foot();
     exit;
 }
-$reference = strtoupper(bin2hex(random_bytes(16)));
-$formIssuedAt = time();
-$formSignature = registration_form_signature($reference,(int)current_hotel()['id'],$formIssuedAt);
+if((int)current_hotel()['active']!==1){
+    http_response_code(410);
+    head('入住登记');
+    notice(t('此酒店当前已暂停登记，请联系酒店。'),true);
+    guest_static_footer();
+}
 head('入住登记');
 ?>
 <link rel="stylesheet" href="assets/guest.css?v=<?= e((string)filemtime(__DIR__.'/assets/guest.css')) ?>">
-<section class="hero"><h1><?= e(t('入住登记')) ?></h1><p class="muted"><?= e(rt('由代表者一次填写所有住宿者资料。')) ?></p></section>
+<section class="hero"><h1><?= e(t('入住登记')) ?></h1><p class="muted"><?= e($invitation?($remaining?$guestText['split']:$guestText['full']):rt('由代表者一次填写所有住宿者资料。')) ?></p></section>
+<?php if($invitation): ?>
+<p class="notice" role="status" id="partyProgress"><?= e(strtr($guestText['party'],['{done}'=>$registered,'{total}'=>$total,'{left}'=>$remaining])) ?></p>
+<?php if(!$remaining): ?>
+<!-- A final submission may have committed just before a network interruption. -->
+<p id="successReference" class="reference" role="status" hidden></p>
+<script>
+(async()=>{
+    const key=<?= json_encode($scope.':receipt',JSON_HEX_TAG) ?>;
+    const saved=JSON.parse(sessionStorage.getItem(key));
+    if(!saved?.pending || Date.now()-saved.savedAt>86400000){sessionStorage.removeItem(key);return;}
+    const body=new URLSearchParams({...saved.pending.token,action:'status',
+        ...<?= json_encode(['hotel'=>current_hotel()['slug'],'lang'=>$lang,'r'=>$_GET['r']],JSON_HEX_TAG) ?>});
+    const response=await fetch('submit.php',{method:'POST',body});
+    const result=await response.json();
+    if(!response.ok||!result.received)return;
+    const receipt=document.getElementById('successReference');
+    receipt.textContent=(saved.pending.changed?<?= json_encode($guestText['conflict'],JSON_HEX_TAG) ?>:<?= json_encode(t('登记编号'),JSON_HEX_TAG) ?>)+' '+result.reference;
+    receipt.hidden=false;
+    sessionStorage.removeItem(key);
+})().catch(()=>{}); // Keep the lookup credentials for a later reload.
+</script>
+<?php guest_static_footer(); endif; endif;
+$reference = strtoupper(bin2hex(random_bytes(16)));
+$formIssuedAt = time();
+$formSignature = registration_form_signature($reference,(int)current_hotel()['id'],$formIssuedAt,$invitation);
+?>
 <div id="feedback" class="notice error" hidden role="alert"></div>
 <div class="notice" id="draftBox">
-    <p><?= e($guestText['privacy']) ?></p>
-    <label class="check"><input id="saveFiles" type="checkbox" autocomplete="off"><?= e($guestText['saveFiles']) ?></label>
+    <p><?= e($guestText[$invitation?'privateLink':'privacy']) ?></p>
+    <?php if($invitation): ?><input id="saveFiles" type="checkbox" disabled hidden autocomplete="off">
+    <?php else: ?><label class="check"><input id="saveFiles" type="checkbox" autocomplete="off"><?= e($guestText['saveFiles']) ?></label><?php endif; ?>
     <button type="button" id="checkReceipt" hidden><?= e($guestText['checkReceipt']) ?></button>
     <span id="draftStatus" role="status"></span> <button type="button" id="clearDraft" class="secondary"><?= e(t('清除暂存')) ?></button>
 </div>
-<form id="registration" novalidate method="post" action="submit.php" enctype="multipart/form-data">
+<form id="registration"<?= $invitation?' autocomplete="off" data-scope="'.e($scope).'"':'' ?> novalidate method="post" action="submit.php" enctype="multipart/form-data">
+    <?php if($invitation): ?><input type="hidden" name="r" value="<?= e($_GET['r']) ?>"><?php endif; ?>
     <input type="hidden" name="reference" value="<?= e($reference) ?>"><input type="hidden" name="form_issued_at" value="<?= $formIssuedAt ?>"><input type="hidden" name="form_signature" value="<?= e($formSignature) ?>"><input type="hidden" name="lang" value="<?= e($lang) ?>"><input type="hidden" name="hotel" value="<?= e(current_hotel()['slug']) ?>">
     <section class="card"><h2><?= e(t('住宿信息')) ?></h2><div class="grid">
-        <?php field('到达时间','arrival','','datetime-local',true); field('离开时间','departure','','datetime-local',true); ?>
-        <?php count_field(); ?>
+        <?php field('到达时间','arrival',$invitation?$invitation['arrival'].'T16:00':'','datetime-local',true); field('离开时间','departure',$invitation?$invitation['departure'].'T11:00':'','datetime-local',true); ?>
+        <?php if(!$invitation): count_field();else: ?>
+        <label class="field"><span><?= e(t('入住人数')) ?> <b>*</b></span><select name="guest_count" required>
+            <?php for($n=1;$n<=$limit;$n++): ?><option value="<?= $n ?>"<?= $n===$limit?' selected':'' ?>><?= $n ?> <?= e(t('人')) ?></option><?php endfor; ?>
+        </select></label>
+        <?php endif; ?>
         <label class="field full"><span><?= e(t('备注')) ?></span><textarea name="remarks" maxlength="2000"></textarea></label>
     </div></section>
     <div class="guest-overview" role="status">
@@ -69,7 +110,7 @@ head('入住登记');
       <p class="upload-status help" aria-live="polite"></p><div class="file-previews"></div>
     </div>
 </details></template>
-<section id="success" class="card success" hidden><h1><?= e(t('登记成功')) ?></h1><p><?= e(t('感谢您的配合，信息已保存。')) ?></p><p><?= e(t('登记编号')) ?></p><p id="successReference" class="reference"></p><button type="button" id="saveReceipt"><?= e($guestText['saveReceipt']) ?></button> <a class="button" href="<?= e(hotel_url(current_hotel())) ?>"><?= e(t('继续登记')) ?></a></section>
+<section id="success" class="card success" hidden><h1><?= e(t('登记成功')) ?></h1><p><?= e(t('感谢您的配合，信息已保存。')) ?></p><p><?= e(t('登记编号')) ?></p><p id="successReference" class="reference"></p><button type="button" id="saveReceipt"><?= e($guestText['saveReceipt']) ?></button> <a class="button" href="<?= e($continueUrl) ?>"><?= e(t('继续登记')) ?></a></section>
 <script>
 const uploadLimits=<?= json_encode(upload_limits()) ?>;
 const form=document.getElementById('registration'),guestList=document.getElementById('guests'),template=document.getElementById('guestTemplate'),feedback=document.getElementById('feedback');

@@ -19,16 +19,17 @@ function registration_token_secret(): string {
     }
 }
 
-function registration_form_signature(string $reference,int $hotelId,int $issuedAt): string {
+function registration_form_signature(string $reference,int $hotelId,int $issuedAt,?array $invitation=null): string {
     $payload=APP_APPLICATION."\nregistration\n".$reference."\n".$hotelId."\n".$issuedAt;
+    if($invitation!==null)$payload.="\ninvitation\n".$invitation['id']."\n".$invitation['revision'];
     return hash_hmac('sha256',$payload,registration_token_secret());
 }
 
-function valid_registration_form_token(string $reference,int $hotelId,int $issuedAt,string $signature,?int $now=null): bool {
+function valid_registration_form_token(string $reference,int $hotelId,int $issuedAt,string $signature,?int $now=null,?array $invitation=null): bool {
     if($hotelId<1||!preg_match('/\A[A-F0-9]{32}\z/',$reference)||!preg_match('/\A[a-f0-9]{64}\z/',$signature))return false;
     $now??=time();
     if($issuedAt<1||$issuedAt>$now+300||$issuedAt<$now-86400)return false;
-    return hash_equals(registration_form_signature($reference,$hotelId,$issuedAt),$signature);
+    return hash_equals(registration_form_signature($reference,$hotelId,$issuedAt,$invitation),$signature);
 }
 // Only normalized values that are actually persisted enter the fingerprint. Keep file
 // order and guest ownership; never include PHP temporary paths or the UI language.
@@ -45,5 +46,5 @@ function registration_submission_hash(int $hotelId, string $arrival, string $dep
 }
 
 function registration_by_key(string $key): ?array {
-    return rows('SELECT reference, hotel_id, deleted_at, submission_hash FROM bookings WHERE request_key=:key OR (request_key IS NULL AND reference=:key)', ['key'=>$key])[0] ?? null;
+    return rows('SELECT reference, hotel_id, invitation_id, deleted_at, submission_hash FROM bookings WHERE request_key=:key OR (request_key IS NULL AND reference=:key)', ['key'=>$key])[0] ?? null;
 }

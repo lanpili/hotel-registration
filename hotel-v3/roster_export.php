@@ -9,10 +9,9 @@ function roster_date(string $value): bool {
     return $date&&$date->format('Y-m-d')===$value;
 }
 function roster_export_rows(string $start,string $end,int $hotelId): array {
-    $bookings=rows("SELECT * FROM bookings WHERE deleted_at IS NULL AND hotel_id=:hotel
-        AND substr(COALESCE(NULLIF(actual_arrival,''),arrival),1,10)<=:end
-        AND substr(COALESCE(NULLIF(actual_departure,''),MAX(departure,actual_arrival)),1,10)>=:start
-        ORDER BY COALESCE(NULLIF(actual_arrival,''),arrival),id",['start'=>$start,'end'=>$end,'hotel'=>$hotelId]);
+    $bookings=rows("SELECT * FROM ".roster_bookings_sql()." WHERE deleted_at IS NULL AND hotel_id=:hotel
+        AND substr(stay_in,1,10)<=:end AND substr(stay_out,1,10)>=:start
+        ORDER BY stay_in,id",['start'=>$start,'end'=>$end,'hotel'=>$hotelId]);
     $result=[];
     foreach($bookings as $booking){
         $id=(int)$booking['id'];$guests=booking_guests($id);$documents=[];
@@ -39,9 +38,7 @@ function roster_export_rows(string $start,string $end,int $hotelId): array {
                 if($mode==='copy'&&$hasCopy)return '旅券写し参照';
                 return $review($value,$label);
             };
-            $arr=$booking['actual_arrival'];$dep=$booking['actual_departure'];
-            if($arr==='')$issues[]='実到着';
-            if($dep==='')$issues[]='実出発';
+            if(!roster_valid_time($booking['stay_in'])||!roster_valid_time($booking['stay_out'])||$booking['stay_out']<=$booking['stay_in'])$issues[]='宿泊日時';
             $name=$identity($guest['name']??null,'氏名');
             $nation=$guest['nationality']??'';
             foreach(nationality_catalog() as $country)if($country[0]===$nation){$nation=$country[2];break;}
@@ -51,8 +48,7 @@ function roster_export_rows(string $start,string $end,int $hotelId): array {
                 $review(['male'=>'男','female'=>'女','other'=>'その他'][$guest['sex']??'']??'','性別'),
                 $review($guest['age']??null,'年齢'),
                 $review($guest['previous_place']??null,'前泊地'),$review($guest['next_place']??null,'行先地'),
-                $arr!==''?str_replace('T',' ',$arr):str_replace('T',' ',$booking['arrival']).'（予定）',
-                $dep!==''?str_replace('T',' ',$dep):str_replace('T',' ',$booking['departure']).'（予定）',
+                str_replace('T',' ',$booking['stay_in']),str_replace('T',' ',$booking['stay_out']),
                 $review($booking['room'],'室名'),
                 $mode==='domestic'?($nation?:'対象外'):$identity($nation,'国籍'),
                 $mode==='domestic'?'対象外':$identity($guest['passport']??null,'旅券番号'),
@@ -133,7 +129,7 @@ admin_nav('roster');
 </div><div class="actions"><button><?= e(t('搜索')) ?></button>
 <?php if($error===''): ?><a class="button secondary" href="?<?= e(http_build_query(['start'=>$start,'end'=>$end,'hotel_id'=>$hotelId,'format'=>'xlsx'])) ?>"><?= e(rt('下载Excel')) ?></a><button type="button" class="secondary" onclick="window.print()"><?= e(rt('打印')) ?></button><?php endif; ?>
 </div></form>
-<p class="help"><?= e(rt('预计时间并不代表已入住，导出前请确认实际住宿。')) ?></p>
+<p class="help"><?= e(rt('导出前请核对住宿日期，删除取消或未入住的登记。')) ?></p>
 <?php if($incomplete): ?><p role="status"><?= $incomplete ?> · <?= e(rt('尚有资料待确认。')) ?></p><?php endif; ?>
 <?php if($error!=='')notice($error,true); ?>
 </section>

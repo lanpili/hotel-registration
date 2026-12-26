@@ -80,8 +80,24 @@ function integration_queue(string $type,int $id,array $data): ?string {
         VALUES(:event,:type,:id,:revision,:payload,:now,:now)',compact('event','type','id','revision','payload','now'));
     return $event;
 }
+// Never expose the invite URL, random code, guest details or external identifier in a webhook.
+function integration_invitation(array $b,bool $detail=false):?array {
+    if(empty($b['invitation_id']))return null;
+    $row=rows("SELECT i.id,i.source,i.order_id,i.status,i.expires_at,i.arrival,i.departure,i.guest_count,
+        (SELECT COALESCE(SUM(x.guest_count),0) FROM bookings x WHERE x.invitation_id=i.id AND x.hotel_id=i.hotel_id AND x.deleted_at IS NULL) AS registered
+        FROM invitations i WHERE i.id=:id AND i.hotel_id=:hotel",['id'=>(int)$b['invitation_id'],'hotel'=>(int)$b['hotel_id']])[0]??null;
+    if(!$row)throw new RuntimeException('Invalid registration association');
+    $info=['id'=>(int)$row['id'],'registered'=>(int)$row['registered'],'expected'=>(int)$row['guest_count'],
+        'dates_changed'=>substr($b['arrival'],0,10)!==$row['arrival']||substr($b['departure'],0,10)!==$row['departure']];
+    if($detail){
+        if($row['status']==='active' && $row['expires_at']<=time())$row['status']='expired';
+        $info+=['source'=>$row['source'],'order_id'=>$row['order_id'],'status'=>$row['status']];
+    }
+    return $info;
+}
 function integration_emit(string $type,int $id,?array $unused=null):?string {
-    $b=rows('SELECT hotel_id,reference,arrival,departure,deleted_at FROM bookings WHERE id=:id',compact('id'))[0];
+    $b=rows('SELECT * FROM bookings WHERE id=:id',compact('id'))[0];
+    [$b['arrival'],$b['departure']]=roster_period($b);
     $last=rows('SELECT * FROM integration_changes WHERE booking_id=:id ORDER BY revision DESC LIMIT 1',compact('id'))[0]??null;
     $rev=($last['revision']??0)+1;
     $loc=['hotel_id'=>$b['hotel_id'],'check_in'=>substr($b['arrival'],0,10),'check_out'=>substr($b['departure'],0,10)];
@@ -89,6 +105,7 @@ function integration_emit(string $type,int $id,?array $unused=null):?string {
     if($old===$loc)$old=null;
     $count=count(integration_names($id));
     $data=['registration_id'=>$b['reference'],'revision'=>$rev,'guest_count'=>$count]+$loc;
+    if($binding=integration_invitation($b))$data['invitation']=$binding;
     if($old)$data['previous']=$old;
     query('INSERT INTO integration_changes(booking_id,ref,revision,hotel_id,cin,cout,stamp,deleted,old_hotel,old_in,old_out)
         VALUES(:id,:ref,:rev,:hotel_id,:check_in,:check_out,:stamp,:deleted,:oh,:oi,:oo)',

@@ -24,6 +24,7 @@ function backup_panel(): void {
 <?php endif; ?>
 <?php if(!$s['ok'])notice(backup_limit_error()->getMessage(),true);
 elseif($s['warn'])notice(backup_text('接近备份上限或磁盘空间有限，请尽快检查并保存副本。','上限間近または空き容量が不足しています。確認し、早めにコピーを保存してください。','Near a backup limit or low disk space. Check capacity and save a copy soon.'),true); ?>
+<p class="notice"><?= $tr('恢复后所有旧邀请链接失效。请核对订单后重新发送新链接。','復元すると以前の招待リンクはすべて無効になります。予約を確認し、新しいリンクを再送してください。','Restoring invalidates all previous invitation links. Verify reservations before sending new links.') ?></p>
 <p class="help"><?= $tr('分卷只能解决传输限制，不会提高解压上限。恢复还需容纳当前数据的安全副本。','分割は転送用です。展開上限は変わりません。復元前の安全コピー用の空き容量も必要です。','Volumes address transfer limits only. Restore also needs space for a safety copy of current data.') ?></p>
 </section>
 <?php $saved=array_merge(backup_saved_list(true),auto_backup_list()); if($saved): ?>

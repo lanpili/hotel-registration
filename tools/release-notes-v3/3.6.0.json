@@ -1,0 +1,5 @@
+{
+    "zh": "新增可选的订单专属短链接 API，沿用网站域名。住客可修改预填日期、分开登记，固定酒店链接继续有效。登记记录、住宿者名簿和月报统一住宿日期。外部系统需另行配置签发和发送。数据库升级至结构 4，更新前停写并验证完整备份，回退需配套恢复原数据库及附件。",
+    "ja": "任意の予約別登録リンクAPIを追加。施設別の固定URLも引き続き利用できます。日程の修正と分割登録に対応し、一覧・名簿・月報の宿泊日を一本化しました。リンクの発行・送信には外部連携が必要です。DB構造4へ移行するため、更新前に書き込みを停止し、完全バックアップを検証してください。復元時は旧DBと添付ファイルも必要です。",
+    "en": "Optional API for short reservation links on the existing site. Guests can edit prefilled dates and register in groups. Fixed property links still work. Records, rosters and monthly reports use one set of stay dates. External issuance and delivery require configuration. Pause writes and verify a full backup before migration to schema 4. Rollback requires the matching database and attachments."
+}
