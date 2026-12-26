@@ -10,9 +10,13 @@ require_once __DIR__.'/delivery.php';
 header('Cache-Control: no-store');
 $message='';$error=false;
 $view=$_GET['view']??'records';
-if(!in_array($view,['records','deleted','edit','hotels','monthly','settings','backup','update','password','integration','audit'],true))$view='records';
+if(!in_array($view,['records','deleted','edit','hotels','settings','backup','update','password','integration','audit'],true)){
+    $view='records';
+    // Retired views must not trigger a download on fallback.
+    unset($_GET['export'],$_GET['auto_download'],$_GET['download_backup']);
+}
 $hasHotels=(bool)rows('SELECT id FROM hotels LIMIT 1');
-if(!$hasHotels&&in_array($view,['records','deleted','edit','monthly'],true))$view='hotels';
+if(!$hasHotels&&in_array($view,['records','deleted','edit'],true))$view='hotels';
 // Do not propagate retired views through the language switcher.
 if(isset($_GET['view'])&&$_GET['view']!==$view)$_GET['view']=$view;
 $action=$_POST['action']??'';
@@ -351,13 +355,6 @@ if($flag!=='')$where.=' AND '.desk_flag_sql($flag);
 $where.=desk_date_filter($date,$end,$mode,$params);
 $filters=['flag'=>$flag,'view'=>$view,'q'=>$search,'hotel_id'=>$selectedHotelId,'date'=>$date,'end'=>$end,'sort'=>$sort,'mode'=>$mode];
 if(str_ends_with($where,' AND 0')){$message=desk_text('请检查日期范围。','日付範囲を確認してください。','Check the date range.');$error=true;}
-if($authorized&&$view==='monthly'&&isset($_GET['xlsx'])){
-    require_once __DIR__.'/monthly.php';
-    try{
-        monthly_download($selectedHotelId);
-    }catch(Throwable){http_response_code(422);echo e(t('输入内容过长或格式错误。'));}
-    exit;
-}
 if($authorized && isset($_GET['export'])){
     desk_log('records_csv',$selectedHotelId);
     header('Content-Type: text/csv; charset=utf-8');header('Cache-Control: no-store');header('Content-Disposition: attachment; filename="hotel-records-'.date('Ymd').'.csv"');echo "\xEF\xBB\xBF";$out=fopen('php://output','w');
@@ -376,9 +373,7 @@ if(!$authorized): ?>
 <?php else: ?>
 <?php admin_nav($view);desk_queue_alert(); ?>
 <?php if(!empty($_SESSION['audit_failed'])){notice(desk_text('有操作未能写入日志。','操作履歴を保存できませんでした。','An audit entry could not be saved.'),true);unset($_SESSION['audit_failed']);} ?>
-<?php if($view==='monthly'): ?>
-<div data-panel="monthly"><?php require_once __DIR__.'/monthly.php';monthly_panel($selectedHotelId); ?></div>
-<?php elseif($view==='audit'):desk_audit();elseif($view==='hotels'): ?>
+<?php if($view==='audit'):desk_audit();elseif($view==='hotels'): ?>
 <section class="card"><h2><?= e(t('酒店管理')) ?></h2><p class="help"><?= e(t('可使用同一管理员账号管理多家酒店。每家酒店有独立登记链接、资料和照片目录。')) ?></p><?php if(!$hasHotels): ?><p class="notice"><?= e(t('尚未添加酒店。请先添加第一家酒店；它将使用原登记链接。')) ?></p><?php endif; ?>
 <h3><?= e(t('添加酒店')) ?></h3><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="add_hotel"><div class="grid"><?php field('酒店名称','name');field('链接名称','slug'); ?><small class="help full"><?= e(t('链接名称请用英文小写、数字和短横线，例如 kuramae；链接：')) ?> <?= e(current_script_directory()) ?>/index.php?hotel=…</small><?php field('酒店地址','address');field('酒店电话','phone'); ?><label class="field"><span><?= e(t('Google地图链接')) ?></span><input type="url" name="map_url"></label><label class="field full"><span><?= e(t('地图嵌入代码')) ?></span><textarea name="map_embed"></textarea></label></div><div class="actions"><button><?= e(t('添加酒店')) ?></button></div></form></section>
 <?php $hotelList=hotels();$defaultHotelId=default_hotel_id();foreach($hotelList as $hotel): $hotelId=(int)$hotel['id'];$bookingCount=(int)rows('SELECT COUNT(*) AS total FROM bookings WHERE hotel_id=:id',['id'=>$hotelId])[0]['total'];$isDefault=$hotelId===$defaultHotelId;$isActive=(int)$hotel['active']===1; ?>

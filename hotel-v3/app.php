@@ -387,16 +387,15 @@ function admin_nav(string $current): void {
     $links=[
         'records'=>[t('登记记录'),desk_text('登记','登録','Records'),'M9 5H6a2 2 0 0 0-2 2v13a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V7a2 2 0 0 0-2-2h-3 M9 3h6v4H9z M8 12h8 M8 16h5'],
         'roster'=>[rt('住宿者名簿'),desk_text('名簿','名簿','Roster'),'M5 3h14v18H5z M3 8h4 M3 16h4 M14 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M9 16a3 3 0 0 1 6 0'],
-        'monthly'=>[desk_text('月度统计','月間集計','Monthly report'),desk_text('月报','月報','Report'),'M3 4v16h18 M8 15V9 M13 15V4 M18 15v-4'],
         'hotels'=>[t('酒店管理'),desk_text('酒店','施設','Hotels'),'M3 21h18 M5 21V4h14v17 M9 8h1 M14 8h1 M9 12h1 M14 12h1 M10 21v-5h4v5'],
         'settings'=>[desk_text('系统设置','システム設定','System settings'),desk_text('设置','設定','Settings'),'M3 6h4 M11 6h10 M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M3 12h10 M17 12h4 M13 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M3 18h4 M11 18h10 M7 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0'],
     ];
-    if(!hotels())unset($links['records'],$links['roster'],$links['monthly']);
+    if(!hotels())unset($links['records'],$links['roster']);
     $tab=match($current){'edit','deleted'=>'records',default=>isset($links[$current])?$current:'settings'};
     echo '<nav class="toolbar admin-toolbar" aria-label="'.e(t('后台管理')).'">';
     foreach($links as $key=>[$label,$short,$icon]){
         $url=$key==='roster'?'roster_export.php':'admin.php?view='.$key;
-        if(in_array($key,['records','roster','monthly'],true)&&!empty($_SESSION['admin_hotel_id'])){
+        if(in_array($key,['records','roster'],true)&&!empty($_SESSION['admin_hotel_id'])){
             $url.=(str_contains($url,'?')?'&':'?').'hotel_id='.(int)$_SESSION['admin_hotel_id'];
         }
         echo '<a class="button secondary" href="'.e($url).'" aria-label="'.e($label).'"'.($tab===$key?' aria-current="page"':'').'>';

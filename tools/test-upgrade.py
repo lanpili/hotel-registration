@@ -62,7 +62,7 @@ def upgrade(tmp, old, base, schema):
         return p.stdout
     assert php("""echo APP_VERSION;
         $db->exec("INSERT INTO hotels(name,slug,folder_key,created_at) VALUES('Sample','sample','sample','');
-          INSERT INTO settings VALUES('default_hotel_id','1'),('integration_api','1');
+          INSERT INTO settings VALUES('default_hotel_id','1'),('integration_api','1'),('auto_backup_schedule','monthly');
           INSERT INTO admins VALUES(1,'Operator','example');
           INSERT INTO bookings(reference,hotel_id,arrival,departure,guest_count,created_at) VALUES('Example',1,'2027-01-02T15:00','2027-01-03T10:00',1,'');
           INSERT INTO guests(booking_id,name,nationality,address,contact) VALUES(1,'Demo','Japan','Sample','Example');");
@@ -72,6 +72,9 @@ def upgrade(tmp, old, base, schema):
     db = site/'private/hotel.sqlite'
     with sqlite3.connect(db) as conn:
         assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==(schema,)
+        if schema=='3':
+            conn.execute("""INSERT INTO admin_audit(occurred_at,admin_id,operator,action,hotel_id,outcome)
+                            VALUES('2025-01-01',1,'Operator','monthly_xlsx',1,'ok')""")
     conn.close()
     marker=site/'private/files/sample/marker'
     marker.parent.mkdir(parents=True, exist_ok=True)
@@ -100,17 +103,28 @@ def upgrade(tmp, old, base, schema):
     for entry in ['orders_import.php','orders.php','orders_panel.php']:
         stopped=subprocess.run(['php',entry],cwd=site,capture_output=True)
         assert stopped.returncode==2 and b'retired' in stopped.stderr
-    views=('home','orders','records','monthly','hotels','settings','backup','audit','integration','password')
+    stub=subprocess.run(['php','-r',
+        "register_shutdown_function(static function(){echo http_response_code();});require 'monthly.php';echo 'continued';"],
+        cwd=site,capture_output=True)
+    assert stub.returncode==0 and not stub.stderr and stub.stdout==b'410'
+    views=('home','orders','records','monthly','monthly&xlsx=1&scope=all','hotels','settings','backup','audit','integration','password')
     for view in views:
         html=subprocess.run(['php','-d','session.save_path='+tmp,'-r',
-             "session_id('upgrade');$_SERVER['REQUEST_METHOD']='GET';$_SERVER['SCRIPT_NAME']='admin.php';$_GET=['view'=>'"+view+"'];require 'admin.php';"],cwd=site,capture_output=True,text=True)
+             "session_id('upgrade');$_SERVER['REQUEST_METHOD']='GET';$_SERVER['SCRIPT_NAME']='admin.php';parse_str('view="+view+"',$_GET);require 'admin.php';"],cwd=site,capture_output=True,text=True)
         assert html.returncode==0 and not html.stderr and 'admin-toolbar' in html.stdout and 'card login' not in html.stdout, (view,html.stderr[:400])
         assert 'view=orders&amp;' not in html.stdout and 'data-kpi=' not in html.stdout
-        if view in ('home','records','orders'):
+        nav=html.stdout.split('toolbar admin-toolbar',1)[1].split('</nav>',1)[0]
+        assert nav.count('<a ')==4 and 'view=monthly' not in html.stdout and 'data-panel="monthly"' not in html.stdout
+        if view in ('home','records','orders') or view.startswith('monthly'):
             assert 'data-panel="records"' in html.stdout and 'Example' in html.stdout
-        if view in ('monthly','settings','backup'):
+        if view in ('settings','backup'):
             assert f'data-panel="{view}"' in html.stdout
-    print(f'{old} → {version}: {len(allowed)} OTA payloads, schema {schema} → 4, records, settings, marker, retired imports, {len(views)} admin routes OK')
+    with sqlite3.connect(db) as conn:
+        audits=conn.execute("SELECT operator,hotel_id FROM admin_audit WHERE action='monthly_xlsx'").fetchall()
+        assert audits==([('Operator',1)] if schema=='3' else [])
+        assert conn.execute("SELECT value FROM settings WHERE key='auto_backup_schedule'").fetchone()==('monthly',)
+    conn.close()
+    print(f'{old} → {version}: {len(allowed)} OTA payloads, schema {schema} → 4, records, settings, marker, retired imports and reports, {len(views)} admin routes OK')
 
 for old, base, schema in BASES:
     with tempfile.TemporaryDirectory() as tmp:

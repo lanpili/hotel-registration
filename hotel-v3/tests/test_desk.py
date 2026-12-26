@@ -136,13 +136,19 @@ class Desk(unittest.TestCase):
         self.assertNotIn('Staying',history)
         self.assertNotIn('Test operator', self.php("$_SESSION=[];session_id('outsider');$_SERVER['REQUEST_METHOD']='GET';$_GET=['view'=>'audit'];require 'admin.php';"))
 
-    def test_monthly_audit_scope(self):
-        self.get('view=monthly&hotel_id=1&month=invalid&xlsx=1')
-        audit='SELECT hotel_id FROM admin_audit WHERE action=\'monthly_xlsx\' ORDER BY id'
-        self.assertEqual(self.db.execute(audit).fetchall(),[])
-        for scope in ['one','all']:
-            self.php("session_id('desk');$_SERVER['REQUEST_METHOD']='GET';parse_str('view=monthly&xlsx=1&hotel_id=1&scope="+scope+"',$_GET);ob_start(static fn($data)=>substr($data,0,2));require 'admin.php';")
-        self.assertEqual(self.db.execute(audit).fetchall(),[(1,),(None,)])
+    def test_retired_report_and_excel_return_records(self):
+        self.stays()
+        self.db.execute("""INSERT INTO admin_audit(occurred_at,admin_id,operator,action,hotel_id,outcome)
+                           VALUES('2025-01-01',1,'Former operator','monthly_xlsx',1,'ok')""")
+        self.db.commit()
+        for suffix in ('','&xlsx=1&scope=one','&xlsx=1&scope=all'):
+            with self.subTest(suffix=suffix):
+                page=self.get('view=monthly&hotel_id=1&month=2025-02'+suffix)
+                self.assertTrue('data-panel="records"' in page and 'Demo1' in page)
+                for retired in ('view=monthly','data-panel="monthly"','xlsx=1'):
+                    self.assertFalse(retired in page,retired)
+        self.assertEqual(self.db.execute("SELECT operator FROM admin_audit WHERE action='monthly_xlsx'").fetchall(),[('Former operator',)])
+        self.assertIn('Former operator',self.get('view=audit'))
 
     def test_records_landing(self):
         self.stays()
@@ -192,14 +198,14 @@ class Desk(unittest.TestCase):
 
     def test_admin_language_menu(self):
         for code in ['zh','ja','en']:
-            page=self.get('view=monthly&hotel_id=2&lang='+code)
+            page=self.get('view=records&hotel_id=2&lang='+code)
             menu=page.split('<nav class="languages">',1)[1].split('</nav>',1)[0]
             self.assertEqual(set(re.findall(r'lang=([\w-]+)',menu)),{'zh','ja','en'})
             self.assertIn('hotel_id=2',menu)
 
     def test_menu(self):
         page=self.get()
-        for link in ['view=records','view=monthly','view=hotels','view=settings','roster_export.php','assets/desk.css']:
+        for link in ['view=records','view=hotels','view=settings','roster_export.php','assets/desk.css']:
             self.assertTrue(link in page,link)
         self.assertIn('한국',self.php("$_SERVER['SCRIPT_NAME']='index.php';$_GET=['hotel'=>'one','lang'=>'ko'];require 'app.php';echo nationality_label('South Korea');"))
         self.assertEqual(self.php("require 'app.php';echo normalize_nationality('日本國').'/'.normalize_nationality('일본');"),'Japan/Japan')
@@ -208,14 +214,15 @@ class Desk(unittest.TestCase):
         for view in ['settings','orders','monthly','audit','backup','integration','home']:
             html=self.php("session_id('noauth');$_SERVER['REQUEST_METHOD']='GET';$_GET=['view'=>'"+view+"','xlsx'=>1];require 'admin.php';")
             self.assertIn('card login',html[:1300]);self.assertNotIn('desk-home',html)
-        for v in ['monthly','settings','backup']:
+        for v in ['settings','backup']:
             html=self.get('view='+v+'&hotel_id=2')
             self.assertTrue('data-panel="'+v+'"' in html,v)
 
     def test_navigation_density(self):
         records=self.get('view=records')
         nav=records.split('toolbar admin-toolbar',1)[1].split('</nav>')[0]
-        self.assertEqual(nav.count('<a '),5)
+        self.assertEqual(re.findall(r'href="([^"&]+)',nav),[
+            'admin.php?view=records','roster_export.php?hotel_id=1','admin.php?view=hotels','admin.php?view=settings'])
         for k in ['view=home','view=orders','view=integration','view=audit','view=backup']:
             self.assertFalse(k in nav,k)
         self.assertIn('view=deleted&amp;hotel_id=1',records)

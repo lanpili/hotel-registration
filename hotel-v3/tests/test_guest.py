@@ -240,7 +240,7 @@ class Browser(Site):
         self.assertNotIn(ref,p.inner_text('body'))
         self.assertEqual(self.errors,[])
 
-    def test_mobile_admin_five_tabs_and_settings(self):
+    def test_mobile_admin_four_tabs_and_settings(self):
         self.db.execute("insert into admins values (1,'Demo','example')")
         self.db.commit()
         subprocess.run(['php','-d','session.save_path='+str(self.root),'-r',
@@ -252,7 +252,7 @@ class Browser(Site):
             for code in ('ja','zh','en'):
                 p.goto(self.url+'admin.php?lang='+code)
                 nav=p.locator('.admin-toolbar a')
-                self.assertEqual(nav.count(),5)
+                self.assertEqual(nav.count(),4)
                 self.assertEqual(p.input_value('[name=hotel_id]'),'2')
                 self.assertEqual(len(set(nav.evaluate_all('els=>els.map(e=>e.offsetTop)'))),1)
                 self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'),width)
