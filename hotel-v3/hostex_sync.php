@@ -170,8 +170,10 @@ function hx_progress_enabled(array $config): bool {
 function hx_progress_fields(int $id, int $count): ?array {
     $n = invitation_progress($id);
     if ($n>$count) return null;
-    return ['registration_status'=>$n===0?'pending':($n===$count?'complete':'partial'),
-        'registration_progress'=>"$n/$count", 'registration_remaining'=>(string)($count-$n)];
+    if (is_file(__DIR__.'/attendance.php')) require_once __DIR__.'/attendance.php';
+    $complete=$n===$count || ($n>0 && function_exists('attendance_count') && attendance_count($id)===$n);
+    return ['registration_status'=>$n===0?'pending':($complete?'complete':'partial'),
+        'registration_progress'=>"$n/$count", 'registration_remaining'=>$complete?'0':(string)($count-$n)];
 }
 
 function hx_needs_progress(array $config, array $order, array $old, int $previous): bool {

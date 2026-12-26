@@ -1,10 +1,10 @@
-# Hotel Registration V3
+# Hotel Registration 4
 
-Current version: **3.7.4**. V3 is an independent, fresh installation. It does not import an existing application's database or records.
+Current version: **4.0.0**. The application ID, installation folder and package prefixes retain `v3` for compatibility with installed updaters. Do not move the existing site. Hostex notifications are optional and disabled by default. See INTEGRATION.md before connecting a single consumer. Do not enable a second automatic responder.
 
-## 从 3.1.8 / 3.5.0 / 3.5.1 / 3.6.0 / 3.7.0 升级与验收
+## 从 3.1.8 / 3.5.0 / 3.5.1 / 3.6.0 / 3.7.0–3.7.4 升级与验收
 
-3.7.4 使用数据库结构 5。升级会删除旧通知队列和相关设置，保留原订单链接、登记关联与 API 授权。
+4.0.0 延续 3.7.4 数据库结构 5。升级会删除旧通知队列和相关设置，保留原订单链接、登记关联与 API 授权。
 
 1. 安排维护时段，暂停外部写入及队列任务。确认有数据库快照、附件和升级临时文件所需空间。保留网站目录、完整数据库、`private` 及站外对接密钥的受保护副本。旧版生成 ZIP 成功不等于可恢复：先在隔离副本演练，不要在正式网站试恢复。
 2. 管理后台 → 系统更新（新版在系统设置中） → 检查更新。确认版本、备份和恢复密钥后再安装。旧通用通知不会重发。结构 2、3 或 4 的旧库在首次请求时先保存迁移前 SQLite 快照，再逐步迁移至 5。数据库迁移失败时停止写入并查日志。

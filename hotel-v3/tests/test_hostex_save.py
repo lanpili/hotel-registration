@@ -61,3 +61,47 @@ function hx_api($method,$path,$params=[]){
                 self.assertEqual(page.evaluate('window.action'),action)
                 page.evaluate('window.dispatchEvent(new Event("pageshow"))')
             browser.close()
+
+    @unittest.skipUnless(os.environ.get('CHROMIUM'),'Chromium not configured')
+    def test_guide_and_disable(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.environ['CHROMIUM'],args=['--no-sandbox'])
+            for lang in ('zh','ja','en'):
+                page=browser.new_page()
+                page.set_content(self.get(self.view+'&lang='+lang))
+                for css in ('app','desk'):page.add_style_tag(path=str(self.site/'assets'/(css+'.css')))
+                panel=page.locator('.hx-panel')
+                self.assertEqual(panel.locator('.hx-message').count(),1)
+                danger=panel.locator('[value=hostex_disable]')
+                self.assertFalse(danger.is_visible())
+                self.assertEqual(danger.text_content(),{
+                    'zh':'停用 Hostex 订单同步','ja':'Hostex 予約同期を停止','en':'Disable Hostex reservation sync'}[lang])
+                panel.locator('details').evaluate_all('nodes=>nodes.forEach(n=>n.open=true)')
+                page.evaluate('Object.defineProperty(navigator,"clipboard",{value:{writeText:text=>window.copied=text}})')
+                page.evaluate('document.addEventListener("submit",e=>{window.allowed=!e.defaultPrevented;e.preventDefault()})')
+                answers=[]
+                page.on('dialog',lambda d:d.accept() if answers.pop(0) else d.dismiss())
+                for width in (375,1280):
+                    page.set_viewport_size(dict(width=width,height=860))
+                    self.assertTrue(panel.evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
+                    progress=panel.locator('[name=progress]')
+                    self.assertTrue(38<=progress.bounding_box()['width']<=54)
+                    panel.locator('.hx-option').first.click(position={'x':85,'y':23})
+                    self.assertFalse(progress.is_checked())
+                    progress.press('Space')
+                    self.assertTrue(progress.is_checked())
+                    panel.locator('.hx-copy').click()
+                    self.assertEqual(page.evaluate('window.copied'),panel.locator('.hx-command').input_value())
+                    for key in ('message','variable'):
+                        panel.locator('.hx-copy-'+key).click()
+                        value=page.evaluate('window.copied')
+                        self.assertEqual(value,panel.locator('.hx-'+key).input_value())
+                        self.assertIn('{{cf.registration_link}}',value.splitlines())
+                    for choices in ([False],[True,False],[True,True]):
+                        answers.extend(choices)
+                        danger.click()
+                        self.assertFalse(answers)
+                        self.assertEqual(page.evaluate('window.allowed'),all(choices))
+                page.close()
+            browser.close()

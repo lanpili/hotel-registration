@@ -16,7 +16,8 @@ BASES = [('3.1.8','5182f29560678fa745de84c8f046f90f933d8a80','2'),
          ('3.7.0','dd1d59188ba5226b5fd8a374e47f43cb59d2202b','4'),
          ('3.7.1','0e37eabb16e6badcbd6f9eaabdd74909ea758ad6','4'),
          ('3.7.2','c07f9a2c0f7b105e9646ee4321df57fd6de45b1f','4'),
-         ('3.7.3','d1f1fe62bf153d7ffa929a470f9d94c03c06f1fd','4')]
+         ('3.7.3','d1f1fe62bf153d7ffa929a470f9d94c03c06f1fd','4'),
+         ('3.7.4','a8964bb0ef2dd3ff9afd72458f6ccdd23aedb219','5')]
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1]).resolve()
 feed = json.loads((OUT / 'latest.json').read_text())
@@ -30,7 +31,7 @@ with zipfile.ZipFile(package) as archive:
     assert manifest['version'] == version
     allowed = set(manifest['files'])
     assert {'invitations.php','invitation_api.php','desk.php','orders.php','orders_panel.php','orders_import.php','monthly.php','languages.php','assets/desk.css'} <= allowed
-    modules = {'hostex.php','hostex_panel.php','hostex_webhook.php','hostex_worker.php',
+    modules = {'relay_api.php','attendance_api.php','relay.php','attendance.php','relay_panel.php','hostex.php','hostex_panel.php','hostex_webhook.php','hostex_worker.php',
                'hostex_sync.php','hostex_direct.php','sandbox.php','sandbox_panel.php'}
     assert not modules - allowed, modules - allowed
     assert set(archive.namelist()) == {'manifest.json'} | {'payload/'+n for n in allowed}
@@ -80,7 +81,7 @@ def upgrade(tmp, old, base, schema):
     db = site/'private/hotel.sqlite'
     with sqlite3.connect(db) as conn:
         assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==(schema,)
-        if schema=='4':
+        if schema in ('4','5'):
             conn.execute("""INSERT INTO invitations(hotel_id,source,order_id,token,arrival,departure,guest_count,expires_at)
                             VALUES(1,'demo','Example','DemoInviteToken1','2027-01-02','2027-01-03',2,strftime('%s','now')+86400)""")
             conn.execute('UPDATE bookings SET invitation_id=1 WHERE id=1')
@@ -105,14 +106,15 @@ def upgrade(tmp, old, base, schema):
         assert conn.execute('PRAGMA integrity_check').fetchone()==('ok',)
         assert not conn.execute('PRAGMA foreign_key_check').fetchall()
         assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==('5',)
-        assert conn.execute('select reference,submission_hash,invitation_id from bookings').fetchone()==('Example',None,1 if schema=='4' else None)
+        assert conn.execute('select reference,submission_hash,invitation_id from bookings').fetchone()==('Example',None,1 if schema in ('4','5') else None)
         assert conn.execute('select name from guests').fetchone()==('Demo',)
         assert conn.execute('select count(*) from integration_changes').fetchone()==(1,)
         assert conn.execute("select value from settings where key='integration_api'").fetchone()==('1',)
         assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='integration_outbox'").fetchone(), 'obsolete notification queue remains'
     conn.close()
-    if schema=='4':
-        assert len(set(snapshots.glob('schema-4-*.sqlite'))-prior_snapshots)==1
+    if schema in ('4','5'):
+        if schema=='5': assert set(snapshots.glob('*.sqlite'))==prior_snapshots
+        else: assert len(set(snapshots.glob('schema-4-*.sqlite'))-prior_snapshots)==1
         assert php("require_once 'invitations.php';echo invitation_resolve('DemoInviteToken1')['order_id'],':',invitation_progress(1);")=='Example:1'
     else:
         assert len(list(snapshots.glob(f'schema-{schema}-*.sqlite')))==1

@@ -40,30 +40,52 @@ function invitation_watch_changes(SQLite3 $db): void {
     $db->exec('CREATE TABLE IF NOT EXISTS hostex_dirty(invitation_id INTEGER PRIMARY KEY,generation INTEGER NOT NULL)');
     // This connection-local signal rolls back alongside the durable outbox.
     $db->exec('CREATE TEMP TABLE hx_changed(id INTEGER PRIMARY KEY)');
-    if (PHP_SAPI!=='cli') {
-        register_shutdown_function(static function () use ($db) {
-            try {
-                if (!$db->querySingle('SELECT 1 FROM hx_changed LIMIT 1')) return;
+    $invalidate='';
+    if (is_file(__DIR__.'/attendance.php') && $db->querySingle("SELECT 1 FROM sqlite_master WHERE name='attendance_log'")) {
+        require_once __DIR__.'/attendance.php';
+        attendance_watch($db);
+        $invalidate="INSERT INTO attendance_log(invitation_id,hotel_id,stay_code,action,actor,reason,expected,occurred_at)
+            SELECT id,hotel_id,order_id,'invalidate','system','registration',guest_count,strftime('%s','now')
+            FROM invitations WHERE id=ROW_ID AND source='hostex';";
+    }
+    register_shutdown_function(static function () use ($db) {
+        try {
+            if (!$db->querySingle('SELECT 1 FROM hx_changed LIMIT 1')) return;
+            // BEGIN fails if an open transaction never committed. Do not publish it.
+            if (!$db->exec('BEGIN')) return;
+            $db->exec('COMMIT');
+            if (PHP_SAPI!=='cli') {
                 ignore_user_abort(true);
                 if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
                 if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
                 else { while (ob_get_level() && @ob_end_flush()) {} flush(); }
-                require_once __DIR__.'/integration.php';
-                require_once __DIR__.'/hostex.php';
-                require_once __DIR__.'/hostex_sync.php';
-                if (hx_progress_enabled(hx_config())) hx_run(2,false,false,true);
-            } catch (Throwable) { /* CLI retries the durable handoff or job. */ }
-        });
-    }
+            }
+            if (is_file(__DIR__.'/relay.php')) {
+                if (is_file(__DIR__.'/attendance.php')) require_once __DIR__.'/attendance.php';
+                require_once __DIR__.'/relay.php';
+                $changes=$db->query('SELECT id FROM hx_changed');
+                while ($row=$changes->fetchArray(SQLITE3_NUM)) {
+                    try { relay_registration((int)$row[0]); } catch (Throwable) { /* Independent of Hostex. */ }
+                }
+            }
+            if (PHP_SAPI==='cli') return;
+            require_once __DIR__.'/integration.php';
+            require_once __DIR__.'/hostex.php';
+            require_once __DIR__.'/hostex_sync.php';
+            if (hx_progress_enabled(hx_config())) hx_run(2,false,false,true);
+        } catch (Throwable) { /* CLI retries the durable Hostex handoff or job. */ }
+    });
     foreach ([
         ['added','INSERT','NEW','1'],
         ['removed','DELETE','OLD','1'],
         ['edited','UPDATE','NEW','OLD.guest_count IS NOT NEW.guest_count OR OLD.deleted_at IS NOT NEW.deleted_at OR OLD.invitation_id IS NOT NEW.invitation_id'],
         ['unlinked','UPDATE','OLD','OLD.invitation_id IS NOT NEW.invitation_id'],
     ] as [$name,$event,$row,$condition]) {
+        $record=str_replace('ROW_ID',"{$row}.invitation_id",$invalidate);
         $db->exec("CREATE TEMP TRIGGER hx_{$name} AFTER {$event} ON main.bookings
             WHEN {$row}.invitation_id IS NOT NULL AND ($condition)
             BEGIN
+                $record
                 INSERT OR IGNORE INTO hx_changed SELECT id FROM invitations
                     WHERE id={$row}.invitation_id AND source='hostex';
                 INSERT INTO hostex_dirty(invitation_id,generation)

@@ -100,7 +100,9 @@ function backup_locked(): string {
             if(filesize($snapshot)!==$capacity['db'])throw backup_limit_error();
             // Keep order associations, never live bearer links. Rebuild to remove
             // token bytes from free pages and indexes, even after cancellations.
-            $dest->exec("DROP TABLE IF EXISTS hostex_dirty; UPDATE invitations SET token='!' || id; VACUUM");
+            $dest->exec("DROP TABLE IF EXISTS hostex_dirty;
+                DROP TABLE IF EXISTS attendance_log; DROP TABLE IF EXISTS attendance_keys;
+                UPDATE invitations SET token='!' || id; VACUUM");
         }finally{$source->close();$dest->close();}
         clearstatcache(true,$snapshot);
         if(filesize($snapshot)>BACKUP_DB)throw backup_limit_error();
@@ -298,6 +300,12 @@ function backup_apply(ZipArchive $zip,SQLite3 $check,string $snapshot,int $total
             // Never replay pre-restore dirty IDs or synthetic restore changes.
             if ($db->querySingle("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='hostex_dirty'")) {
                 $db->exec('DELETE FROM main.hostex_dirty');
+            }
+            if ($db->querySingle("SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='hx_changed'")) {
+                $db->exec('DELETE FROM temp.hx_changed');
+            }
+            if ($db->querySingle("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='attendance_keys'")) {
+                $db->exec("UPDATE main.attendance_keys SET revoked_at=strftime('%s','now') WHERE revoked_at IS NULL");
             }
             $db->exec("DELETE FROM main.settings WHERE key LIKE 'integration_%'");
             $merge=' ON CONFLICT(day) DO UPDATE SET last_number=MAX(last_number,excluded.last_number)';

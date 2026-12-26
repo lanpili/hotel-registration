@@ -50,6 +50,12 @@ nav.toolbar.admin-toolbar{display:flex;align-items:stretch;gap:4px;background:#f
 #module-hostex .hx-panel details{border-top:1px solid #dfe4ed;margin:0;padding:12px 0}
 #module-hostex .hx-panel summary{cursor:pointer;font-weight:600;padding:8px 0}
 #module-hostex .hx-panel form{min-width:0}
+#module-hostex .hx-panel{overflow-wrap:anywhere}
+#module-hostex .hx-panel li{margin-bottom:10px}
+#module-hostex .hx-panel [data-copy]{margin:8px 0 12px}
+#module-hostex .hx-message{width:100%;line-height:1.5;resize:vertical}
+#module-hostex .hx-advanced button{background:transparent;border:1px solid #b42318;color:#b42318}
+#module-hostex .hx-advanced button:hover{background:#fff1ef}
 #module-hostex .hx-command{width:100%;font:14px/1.5 monospace;resize:vertical;overflow-wrap:anywhere}
 #module-hostex [role=alert],#module-hostex [data-hx-result]{padding:12px;border-radius:10px;color:#854008;background:#fff5e2}
 #module-hostex [data-hx-result]{background:#edf5ff;color:#134a85}

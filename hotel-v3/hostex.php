@@ -81,10 +81,12 @@ function hx_request(string $token,string $method,string $path,array $params=[]):
     $tag=preg_match($stay.'tags\z~',$path) && array_keys($params)===['tag_name']
         && in_array($params['tag_name'],['未登记','部分登记','登记完成'],true);
     $allowed=match ($method) {
-        'GET'=>$field || in_array($path,['properties','reservations'],true),
+        'GET'=>$field || in_array($path,['properties','reservations','webhooks'],true),
         'POST'=>$tag || $path==='webhooks',
         'DELETE'=>$tag || preg_match('~\Awebhooks/[1-9][0-9]*\z~',$path),
-        'PATCH'=>$field,
+        'PATCH'=>$field || (preg_match('~\Awebhooks/[1-9][0-9]*\z~',$path)
+            && array_keys($params)===['events'] && is_array($params['events']) && array_is_list($params['events'])
+            && !array_diff(['reservation_created','reservation_updated','reservation_cancelled'],$params['events'])),
         default=>false,
     };
     if (!$allowed || !preg_match('/\A[!-~]{1,4096}\z/',$token)) throw new RuntimeException('hostex_request');

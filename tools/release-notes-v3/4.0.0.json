@@ -1,0 +1,5 @@
+{
+  "zh": "4.0.0：新增可选 Hostex 消息中转、登记变更通知、AI 配置说明与少人确认。保留订单原人数，确认权限独立授权。改进专属链接指南、Sakura 定时任务及停用确认。升级前请验证完整站外备份；升级不自动启用消息接收或修改订阅。启用前排查重复回复。",
+  "ja": "4.0.0：任意の Hostex 通知中継、登録変更の通知、AI 連携ガイドと減員確認を追加。予約人数を変更せず、確認権限は別管理。専用リンク、さくらの CRON と停止確認を改善。更新前に外部バックアップを確認してください。更新だけで購読を変更しません。二重返信に注意。",
+  "en": "4.0.0: optional Hostex message relay, registration events, AI setup instructions and independently authorized reduced attendance confirmation. Original reservation counts are preserved. Improved dedicated links, Sakura scheduling and disable confirmation. Verify an off-site backup first. Updating does not change subscriptions or activate the relay. Avoid duplicate responders."
+}

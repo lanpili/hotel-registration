@@ -24,6 +24,11 @@ $raw = file_get_contents('php://input',false,null,0,16385);
 if (strlen($raw)>16384) hx_ack(413);
 $event = json_decode($raw,true,8);
 if (!is_string($event['event']??null)) hx_ack(400);
+if ($event['event']==='message_created') {
+    require_once __DIR__.'/relay.php';
+    try { relay_message($event); } catch (InvalidArgumentException) { hx_ack(400); }
+    hx_ack(200);
+}
 if (!in_array($event['event'],['reservation_created','reservation_updated','reservation_cancelled'],true)) hx_ack(200);
 try {
     $queued = hx_receive($event);

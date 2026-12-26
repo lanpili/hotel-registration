@@ -47,6 +47,9 @@ function hx_admin_action(string $action): void {
     if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('hostex_busy');
     try {
         $c=hx_config();
+        // Saving a different token can also reset property mappings.
+        if (in_array($action,['hostex_disable','hostex_map','hostex_save'],true)
+            && function_exists('relay_health') && relay_health()['enabled']) throw new RuntimeException('hostex_relay');
         if ($c['direct']) {
             if ($action!=='hostex_disable') throw new RuntimeException('hostex_disable_first');
             $c['direct']=false;
@@ -126,6 +129,7 @@ function hx_failure(string $code): array {
         return ['Hostex 服务异常，请稍后重试。','Hostex サービスエラー。後で再試行してください。','Hostex service error. Retry later.'];
     return match ($code) {
         'hostex_http_400','http_400'=>['请求被拒绝 (400)，请检查日期、房源映射和自定义字段。','リクエスト拒否 (400)。日付、物件の対応、カスタム項目を確認してください。','Request rejected (400). Check dates, property mappings and custom fields.'],
+        'hostex_relay'=>['请先停用消息中继。','先にメッセージ中継を無効にしてください。','Disable message relay first.'],
         'hostex_request'=>['请检查令牌和请求格式。','トークンとリクエスト形式を確認してください。','Check the token and request format.'],
         'hostex_http_401','http_401'=>['请检查访问令牌是否有效 (401)。','アクセストークンの有効性を確認してください (401)。','Check that the access token is valid (401).'],
         'hostex_http_403','http_403'=>['无权限 (403)，请检查令牌的读写权限。','アクセス拒否 (403)。トークンの読み書き権限を確認してください。','Access denied (403). Check token read/write permissions.'],
@@ -157,6 +161,10 @@ function hx_cli_path(): string {
             && preg_match('/^php(?:[0-9.]+)?$/D',basename(@realpath($path) ?: $path))) return $path;
     }
     return '';
+}
+
+function hx_cron_arg(string $path): string {
+    return preg_match('~\A/[a-zA-Z0-9_./-]+\z~',$path) ? $path : "'".str_replace("'", "'\\''", $path)."'";
 }
 
 function hostex_panel(): void {
@@ -218,22 +226,36 @@ function hostex_panel(): void {
     <?php endif; ?>
     <details><summary><?= $tr('定时任务 · 每 5 分钟','定期実行 · 5分ごと','Cron · every 5 minutes') ?></summary>
     <?php $cli=hx_cli_path();
-    $quote=static fn($path)=>"'".str_replace("'", "'\\''", $path)."'";
-    $command=($cli?$quote($cli):'/PATH/TO/php').' '.$quote(__DIR__.'/hostex_worker.php'); ?>
+    $php=$cli ?: '/PATH/TO/php';
+    $script=__DIR__.'/hostex_worker.php';
+    $command=hx_cron_arg($php).' '.hx_cron_arg($script);
+    if ($command!==$php.' '.$script): ?>
+    <p role="alert"><?= $tr('路径含特殊字符。保留引号和转义，请主机商人工核对后再使用。','パスに特殊文字があります。引用符とエスケープを残し、利用前にホストに確認してください。','Special characters in paths: keep quoting and escaping. Ask your host to review manually before use.') ?></p>
+    <?php endif; ?>
     <p class="help"><?= $cli?$tr('已找到 PHP 候选路径，请确认是 CLI 版本。','検出した PHP が CLI 版か確認してください。','Confirm the detected PHP path runs the CLI version.'):$tr('未检测到 PHP CLI。请向主机商确认绝对路径并替换 /PATH/TO/php。','PHP CLI が見つかりません。サーバー会社に絶対パスを確認し、/PATH/TO/php を置き換えてください。','PHP CLI not detected. Replace /PATH/TO/php with the absolute path from your host.') ?></p>
     <label><?= $tr('执行命令','実行コマンド','Command') ?><textarea rows="3" readonly class="hx-command"><?= e($command) ?></textarea></label>
-    <button type="button" class="secondary hx-copy"><?= $tr('复制命令','コマンドをコピー','Copy command') ?></button>
+    <button type="button" class="secondary hx-copy" data-copy="command"><?= $tr('复制命令','コマンドをコピー','Copy command') ?></button>
     <span role="status"></span>
     <p><?= $tr('时间表单独设置，不要粘贴到命令栏。启用后检查 CLI 运行时间是否更新。','実行日時はコマンドと別に設定します。有効化後、CLI 最終実行の更新を確認してください。','Set the schedule separately from the command. After enabling sync, check that the CLI timestamp advances.') ?> <code>*/5 * * * *</code></p>
-    <p lang="ja">さくらのレンタルサーバ：サーバーコントロールパネル → スクリプト → CRON設定 → スケジュールの追加。「実行コマンド」に上のコマンドだけを貼り付け、「分」に <code>0,5,10,15,20,25,30,35,40,45,50,55</code>、時・日・月・曜日に <code>*</code> を指定して「追加する」を押します。</p>
+    <p><?= $tr('樱花主机','さくらのレンタルサーバ','Sakura') ?> · <span lang="ja">サーバーコントロールパネル → スクリプト → CRON設定 → スケジュールの追加</span><br>
+    <?= $tr('「実行コマンド」只粘贴上面的命令，「分」填','「実行コマンド」に上のコマンドだけを貼り付け、「分」に','Paste only the command into 実行コマンド. Set minutes (分) to') ?> <code>*/5</code><?= $tr('，时、日、月、星期均填','、時・日・月・曜日に',', and hour, day, month and weekday to') ?> <code>*</code><?= $tr('，点击「追加する」。',' を指定して「追加する」を押します。',', then click 追加する.') ?></p>
     </details>
     <details><summary><?= $tr('设置指南与消息模板','設定ガイドとメッセージテンプレート','Setup and message templates') ?></summary>
     <ol>
     <li><?= $tr('输入令牌和公开 HTTPS 根网址，测试连接后保存并获取房源。','トークンと公開 HTTPS ベース URL を入力し、接続テスト後に保存して物件を取得します。','Enter the token and public HTTPS base URL. Test the connection, then save to fetch properties.') ?></li>
     <li><?= $tr('将房源映射到已启用的酒店，保存映射后启用同步，系统会创建 Webhook。','物件を有効なホテルに割り当てて保存し、同期を有効にすると Webhook が作成されます。','Map properties to active hotels, save mappings and enable sync to create the webhook.') ?></li>
-    <li><?= $tr('复制变量到 Hostex 消息模板。后三项需启用进度回写。发送给客人前先用测试订单验证消息。','変数を Hostex のメッセージテンプレートにコピーします。後ろの3項目は進捗の書き戻しが必要です。送信前にテスト予約で文面を確認してください。','Copy placeholders into a Hostex message template. The last three require progress writeback. Test messages on a trial reservation before sending to guests.') ?></li>
+    <li><?= $tr('先配置定时任务。同步会覆盖已有订单的 registration_link，请先核对映射并备份旧值。仅为已映射、日期和人数有效且未过期的已确认订单（accepted）发送专属链接。线下入住仍用酒店固定链接。','定期実行を設定します。既存予約の registration_link も上書きされるため、対応を確認し旧値を保存してください。専用リンクの送信対象は、対応済みで日付・人数が正しく期限内の確定予約（accepted）のみです。直接受付にはホテル固定リンクを使います。','Set up cron. Sync can overwrite registration_link on existing bookings. Check mappings and back up old values first. Send dedicated links only for mapped, unexpired accepted stays with valid dates and guest counts. Use the fixed hotel link for walk-ins.') ?></li>
+    <li><?= $tr('点击「立即同步」，查看成功、待处理和失败情况。在 Hostex 测试订单中确认 registration_link 已是完整 HTTPS 网址（含 ?r=），打开核对酒店和日期。无需开启进度回写。','「今すぐ同期」で成功・保留・失敗を確認します。Hostex のテスト予約で registration_link が ?r= を含む完全な HTTPS URL になったら開いてホテルと日付を確認します。進捗の書き戻しは不要です。','Click Sync now and review successful, pending and failed jobs. On a Hostex test stay, verify registration_link contains a full HTTPS URL with ?r=. Open it and check the hotel and dates. Progress writeback is optional.') ?></li>
+    <li><?= $tr('在 Hostex 自动消息的入住提醒中，用下方变量单独一行替换整个固定网址，不加域名或参数。Hostex 发送时自动替换。仅对已映射房源启用。','Hostex の自動チェックイン案内で固定 URL 全体を下の変数だけの行に置き換えます。ドメインや引数は不要です。送信時に Hostex が置換します。対象は対応済みの物件に限定します。','In the Hostex automated check-in message, replace the entire fixed URL with the variable alone on its own line. Add no domain or parameters. Hostex substitutes it at send time. Limit the rule to mapped properties.') ?></li>
+    <li><?= $tr('例如入住前一天 15:00 发送。临时订单若错过发送时间，等字段写入后再补发，先查发送记录避免重复。不要在预订瞬间发送。','例：チェックイン前日の15:00に送信。直前予約で時刻を過ぎた場合は、項目の反映を待ち、送信履歴を確認して未送信なら送ります。予約直後の即時送信は避けます。','Example: send at 15:00 the day before arrival. For late bookings that miss the schedule, wait for the field, check delivery history and send only if missed. Avoid sending immediately at booking.') ?></li>
+    <li><?= $tr('用自有测试账号实际接收测试消息，确认收到的是可打开的网址。若为空，查订单状态、映射、写入权限、CLI 和失败任务后重试同步；若原样显示变量，核对变量拼写和该消息渠道的变量支持。验证前暂停发送。','自分のテストアカウントで実際に受信し、URL が開くことを確認します。空欄なら予約状態・対応・書き込み権限・CLI・失敗タスクを確認して再同期。変数がそのままなら綴りと送信チャネルの変数対応を確認します。確認まで送信を止めます。','Check the delivered message in your own test inbox and open the substituted URL. If blank, check booking status, mapping, write access, CLI and failed jobs, then sync again. For a literal variable, check spelling and channel support. Pause guest sends until verified.') ?></li>
     </ol>
-    <label><?= $tr('登记链接','登録リンク','Registration link') ?><input type="text" readonly value="{{cf.registration_link}}"></label>
+    <label><?= $tr('登记链接变量','登録リンク変数','Registration link variable') ?><input class="hx-variable" type="text" readonly value="{{cf.registration_link}}"></label>
+    <button type="button" class="secondary hx-copy-variable" data-copy="variable"><?= $tr('复制变量','変数をコピー','Copy variable') ?></button> <span role="status"></span>
+    <label><?= $tr('入住消息示例','チェックイン案内例','Check-in message example') ?><textarea class="hx-message" readonly rows="5"><?= $tr('您好！请所有入住人通过以下专属链接登记，可分次填写。请仅与本次同行人分享。','ご宿泊の皆様は次の専用リンクからご登録ください。別々に登録できます。リンクは今回の同行者だけに共有してください。','Please register everyone staying with us using the link below. You can register separately. Share this private link only with your party.') ?>&#10;{{cf.registration_link}}</textarea></label>
+    <button type="button" class="secondary hx-copy-message" data-copy="message"><?= $tr('复制消息模板','案内文をコピー','Copy message template') ?></button> <span role="status"></span>
+    <p><?= $tr('每次住宿共用一个链接，可分批登记，同行人无法查看他人已交资料。预填日期可改，不改变订单。改期后重新同步并核对日期；取消同步后链接失效。有效期至订单退房日日本时间 11:00。','1滞在につき1リンクで分割登録でき、他の方の提出内容は見られません。入力済みの日付を編集しても予約は変わりません。日程変更後は再同期して日付を確認してください。キャンセル同期後は無効となり、通常は予約上の退去日 11:00（日本時間）に失効します。','One private link per stay allows separate submissions without exposing others’ submitted details. Editing prefilled dates does not change the booking. After rescheduling, sync and recheck dates. Cancellation invalidates the link on sync. It expires at 11:00 JST on the booked checkout day.') ?></p>
+    <p><?= $tr('先在「虚拟订单测试」沙盒用假资料练习分批登记、改期和取消。沙盒不连接 Hostex，不能验证消息替换。下列三个变量需开启进度回写。','まず「仮想予約テスト」のサンドボックスで架空の情報を使い、分割登録・日程変更・取消を試します。Hostex には接続せず、変数の置換は確認できません。以下の3変数には進捗の書き戻しが必要です。','Practice split registration, rescheduling and cancellation with fictitious data in the Virtual orders sandbox. It does not contact Hostex or test substitution. The following three variables require progress writeback.') ?></p>
     <label><?= $tr('未登记 / 部分登记 / 登记完成','未登録 / 一部登録 / 登録完了','Not started / Some registered / All registered') ?> · pending / partial / complete<input type="text" readonly value="{{cf.registration_status}}"></label>
     <label><?= $tr('已登记人数 / 总人数','登録人数 / 総人数','Registered / total guests') ?> · n/N<input type="text" readonly value="{{cf.registration_progress}}"></label>
     <label><?= $tr('剩余未登记人数','未登録の人数','Guests remaining') ?><input type="text" readonly value="{{cf.registration_remaining}}"></label>
@@ -264,16 +286,21 @@ function hostex_panel(): void {
     <?php endforeach; ?>
     <?php if (!$locked): ?><button name="action" value="hostex_map"><?= $tr('保存映射','対応を保存','Save mappings') ?></button><?php endif; ?></form></details>
     <?php endif; ?>
+    <?php if ($locked): ?>
+    <details class="hx-advanced"><summary><?= $tr('高级设置 · 停用同步','詳細設定 · 同期を停止','Advanced · Disable sync') ?></summary>
+    <p><?= $tr('请先停用消息中继。停用订单同步将停止链接更新、进度回写和消息中继，并删除本系统创建的 Webhook。','先にメッセージ中継を無効にしてください。同期を停止するとリンク更新・進捗の書き戻し・メッセージ中継が止まり、本システムの Webhook が削除されます。','Disable message relay first. Disabling sync stops link updates, progress writeback and message relay, and removes this installation’s webhook.') ?></p>
+    <?php endif; ?>
     <?php if ($locked || $c['mapping']): ?>
     <?= $form ?>
     <?php if ($c['direct']): ?>
     <p><?= $tr('旧模式已停用。请先清除本地标记，再检查设置并手动启用随机链接。','旧モードは無効です。ローカルのフラグを解除し、設定を確認してからランダムリンクを有効にしてください。','The old mode is disabled. Clear the local flag and review settings before enabling random links.') ?></p>
     <button name="action" value="hostex_disable"><?= $tr('清除本地标记','ローカルフラグを解除','Clear local flag') ?></button>
     <?php elseif ($locked): ?>
-    <button name="action" value="hostex_disable"><?= $c['enabled']?$tr('停用并删除本系统创建的 Webhook','無効化して本システムの Webhook を削除','Disable and remove this installation’s webhook'):$tr('重试删除 Webhook','Webhook 削除を再試行','Retry webhook removal') ?></button>
+    <button name="action" value="hostex_disable"><?= $c['enabled']?$tr('停用 Hostex 订单同步','Hostex 予約同期を停止','Disable Hostex reservation sync'):$tr('重试删除 Webhook','Webhook 削除を再試行','Retry webhook removal') ?></button>
     <?php else: ?>
     <button name="action" value="hostex_enable"><?= $tr('启用已保存的映射并创建 Webhook','保存済みの対応で有効化し Webhook を作成','Enable saved mappings and create webhook') ?></button>
     <?php endif; ?></form>
+    <?php if ($locked): ?></details><?php endif; ?>
     <?php endif; ?>
     <script>
     (()=>{
@@ -288,6 +315,10 @@ function hostex_panel(): void {
         panel.addEventListener('submit',event=>{
             if(panel.hasAttribute('aria-busy')) return event.preventDefault();
             const button=event.submitter;
+            if(button?.value==='hostex_disable'){
+                const warning=button.closest('details').querySelector('p').textContent;
+                if(!confirm(warning) || !confirm(<?= json_encode($tr('再次确认：','最終確認：','Confirm again: ')) ?>+button.textContent+'?')) return event.preventDefault();
+            }
             if(!button?.dataset.busy) return;
             panel.setAttribute('aria-busy','true');
             button.dataset.label=button.textContent;
@@ -297,8 +328,8 @@ function hostex_panel(): void {
             panel.removeAttribute('aria-busy');
             panel.querySelectorAll('[data-label]').forEach(b=>b.textContent=b.dataset.label);
         });
-        panel.querySelector('.hx-copy').addEventListener('click',async event=>{
-            const text=panel.querySelector('.hx-command'), status=event.currentTarget.nextElementSibling;
+        panel.querySelectorAll('[data-copy]').forEach(button=>button.addEventListener('click',async event=>{
+            const text=panel.querySelector('.hx-'+button.dataset.copy), status=event.currentTarget.nextElementSibling;
             try {
                 await navigator.clipboard.writeText(text.value);
                 status.textContent=<?= json_encode($tr('已复制','コピーしました','Copied')) ?>;
@@ -306,7 +337,7 @@ function hostex_panel(): void {
                 text.focus(); text.select();
                 status.textContent=<?= json_encode($tr('请手动复制','手動でコピーしてください','Copy the selected text manually')) ?>;
             }
-        });
+        }));
     })();
     </script>
     </section>

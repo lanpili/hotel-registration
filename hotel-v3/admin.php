@@ -7,7 +7,10 @@ require_once __DIR__.'/updater.php';
 require_once __DIR__.'/update_feed.php';
 require_once __DIR__.'/integration.php';
 function registration_module(string $name):void {
-    if($name==='hostex'){
+    if(in_array($name,['hostex','relay','attendance'],true)){
+        require_once __DIR__.'/attendance.php';
+        require_once __DIR__.'/relay.php';
+        require_once __DIR__.'/relay_panel.php';
         require_once __DIR__.'/hostex.php';
         require_once __DIR__.'/hostex_sync.php';
         require_once __DIR__.'/hostex_panel.php';
@@ -61,13 +64,18 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             desk_log('login');header('Location: admin.php');exit;
         }else{
             require_admin();
-            if(is_string($action) && preg_match('/^(hostex|sandbox)_/', $action,$match)){
+            if(is_string($action) && preg_match('/^(hostex|sandbox|relay|attendance)_/', $action,$match)){
                 $module=$match[1];
                 $view='integration';
                 if(!in_array($_SERVER['HTTPS']??'',['on','1'],true))throw new RuntimeException('HTTPS required');
                 registration_module($module);
                 try{
-                    if($module==='hostex')hostex_admin($action);else sandbox_admin($action);
+                    switch ($module) {
+                        case 'hostex': hostex_admin($action); break;
+                        case 'relay': relay_admin($action); break;
+                        case 'attendance': attendance_admin($action); break;
+                        case 'sandbox': sandbox_admin($action); break;
+                    }
                 }catch(Throwable $failure){
                     throw new RuntimeException(desk_text('操作未完成，请检查配置和输入。','設定と入力内容を確認してください。','Action failed. Check settings and input.'));
                 }
@@ -360,6 +368,8 @@ if(!$authorized): ?>
 <?php if(in_array($_SERVER['HTTPS']??'',['on','1'],true)): ?>
 <div id="module-sandbox"><?php registration_module('sandbox'); sandbox_panel(); ?></div>
 <div id="module-hostex"><?php registration_module('hostex'); hostex_panel(); ?></div>
+<div id="module-relay"><?php relay_panel(); ?></div>
+<div id="module-attendance"><?php attendance_panel(); ?></div>
 <?php else: ?><p class="help"><?= e(desk_text('请通过 HTTPS 使用模拟登记和 Hostex 对接。','テスト登録と Hostex 連携には HTTPS が必要です。','Use HTTPS for test registrations and Hostex.')) ?></p><?php endif; ?>
 <section class="card integration setup-guide" id="api-guide">
 <h2><?= e(desk_text('只读 API','読み取り専用 API','Read-only API')) ?></h2>

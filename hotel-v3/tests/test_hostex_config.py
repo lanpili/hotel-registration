@@ -143,6 +143,10 @@ def test_manual_sync():
     foreach(['Last near-term scan','Last full scan','Next retry','Next full scan','Next near-term scan'] as $text)check(str_contains($html,$text));
     check(str_contains($html,getcwd().'/hostex_worker.php') && str_contains($html,'スケジュールの追加'));
     check(substr_count($html,'role="switch"')===2);
+    check(str_contains($html,'<code>*/5</code>')&&!str_contains($html,'0,5,10,'));
+    check(str_contains($html,'class="hx-command">'.e(hx_cron_arg(hx_cli_path() ?: '/PATH/TO/php').' '.hx_cron_arg(getcwd().'/hostex_worker.php')).'</textarea>'));
+    check(hx_cron_arg('/home/a-b.c_1/php')==='/home/a-b.c_1/php');
+    foreach(["/a b/php","/a'b/php",'/x;id','/x%y'] as $path)check(hx_cron_arg($path)===escapeshellarg($path));
     $worker=time()-301;check(!str_contains(panel(),'Check cron'));
     $worker=time()-901;check(str_contains(panel(),'Check cron'));
     $worker=time();$html=panel();check(!str_contains($html,'Check cron') && str_contains($html,date('Y-m-d H:i:s T',$worker)));
@@ -150,13 +154,23 @@ def test_manual_sync():
     hostex_admin('hostex_sync_now');check($runs===1);fclose($lock);
     $reason='private details';$error='hostex_http_400';rejects(fn()=>hostex_admin('hostex_sync_now'));
     $html=panel();check(str_contains($html,'400')&&!str_contains($html,'private details'));
-    check(!str_contains(panel(),'400'));
+    check(!str_contains(panel(),'(400)'));
     $reason='hostex_http_503';check(str_contains(panel(),'Hostex service'));
     $reason='hostex_request';check(!str_contains(panel(),'401'));
     foreach(['missing'=>'reservation not found','verify'=>'write verification','job'=>'guest count','scan'=>'scan failed','api'=>'API request'] as $key=>$text){
         $reason='hostex_'.$key;check(str_contains(panel(),$text));
     }
     ''')
+
+
+def test_relay_interlock():
+    run_php(r"""
+    function relay_health(){return ['enabled'=>true];}
+    $c=['enabled'=>true,'mapping'=>[78=>1],'properties'=>[78=>'Sun']]+hx_config();hx_store($c);
+    rejects(fn()=>hostex_admin('hostex_disable'));check(hx_config()===$c);
+    $c['enabled']=false;hx_store($c);$_POST=['mapping'=>[]];
+    rejects(fn()=>hostex_admin('hostex_map'));check(hx_config()===$c);
+    """)
 
 
 def test_progress():
@@ -214,6 +228,7 @@ def test_progress_panel():
 
 
 if __name__ == '__main__':
+    test_relay_interlock()
     test_progress_panel()
     test_tag_api()
     test_progress()
