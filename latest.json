@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "4.2.6",
+    "version": "4.2.7",
     "min_php": "8.1.34",
-    "size": 218175,
-    "sha256": "6130f9ae16923a3eb44b55d55e8c3b921b7b5b5376b151896c557c40e077c523",
+    "size": 215442,
+    "sha256": "796055549280c0594449c61633ddc2ba67a6f75312c632931f3fc25d6d91399b",
     "notes": {
-        "zh": "添加酒店和已有酒店默认收起。可复制地址、电话和地图后新建酒店，预览固定链接并检查重名。停用、删除移至资料底部。",
-        "ja": "新規追加フォームと各ホテルの詳細を初期表示で折りたたみます。住所・電話・地図のコピー、固定リンクのプレビューと重複チェックに対応。停止・削除は下部に移動しました。",
-        "en": "Hotel forms start collapsed. Copy contact and map details to a new draft, preview its fixed link and check link availability. Deactivation and deletion are below the editor."
+        "zh": "Hostex 有积压时定时任务连续分批处理，关掉网页也能同步。后台每 5 秒更新进度，区分任务数和已核验住宿。移除虚拟订单测试，旧测试链接失效。",
+        "ja": "Hostex は未処理分を定期処理で連続実行。画面を閉じても続行し、表示中は5秒ごとに進捗を更新。タスクと確認済み滞在を区別します。仮想予約テストを終了し、旧テストリンクは無効になります。",
+        "en": "Hostex workers drain due work in bounded batches independently of the browser. Status refreshes every 5 seconds and distinguishes jobs from verified stays. Virtual orders and old test links are retired."
     }
 }
