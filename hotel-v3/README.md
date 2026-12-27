@@ -1,10 +1,10 @@
 # Hotel Registration 4
 
-Current version: **4.1.1**. The application ID, installation folder and package prefixes retain `v3` for compatibility with installed updaters. Do not move the existing site. Hostex notifications are optional and disabled by default. See INTEGRATION.md before connecting a single consumer. Do not enable a second automatic responder.
+Current version: **4.1.2**. The application ID, installation folder and package prefixes retain `v3` for compatibility with installed updaters. Do not move the existing site. Hostex notifications are optional and disabled by default. See INTEGRATION.md before connecting a single consumer. Do not enable a second automatic responder.
 
 ## 从 3.1.8 / 3.5.0 / 3.5.1 / 3.6.0 / 3.7.0–3.7.4 升级与验收
 
-4.1.1 延续 3.7.4 主数据库结构 5。保留原订单链接与登记关联。旧登记直查和通知领取接口已停用；升级网站不会自动替换外部机器人。请在「系统设置 → 外部系统对接」重新复制接入说明；先停止旧消费者，再启用新版，不能让两套程序同时回复。通知地址可直接读取明文标识，仅将完整说明交给可信 AI。无需登记网站密钥，Hostex 凭据仍须独立安全配置。
+4.1.2 延续 3.7.4 主数据库结构 5。保留原订单链接与登记关联。旧登记直查和通知领取接口已停用；升级网站不会自动替换外部机器人。请在「系统设置 → 外部系统对接」重新复制接入说明；先停止旧消费者，再启用新版，不能让两套程序同时回复。通知地址可直接读取明文标识，仅将完整说明交给可信 AI。无需登记网站密钥，Hostex 凭据仍须独立安全配置。
 
 1. 安排维护时段，暂停外部写入及队列任务。确认有数据库快照、附件和升级临时文件所需空间。保留网站目录、完整数据库、`private` 及站外对接密钥的受保护副本。旧版生成 ZIP 成功不等于可恢复：先在隔离副本演练，不要在正式网站试恢复。
 2. 管理后台 → 系统更新（新版在系统设置中） → 检查更新。确认版本、备份和恢复密钥后再安装。旧通用通知不会重发。结构 2、3 或 4 的旧库在首次请求时先保存迁移前 SQLite 快照，再逐步迁移至 5。数据库迁移失败时停止写入并查日志。

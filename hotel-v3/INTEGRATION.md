@@ -1,4 +1,4 @@
-# 登记对接 v4.1.1
+# 登记对接 v4.1.2
 
 ## 一次复制，交给可信 AI 配置
 
@@ -114,6 +114,6 @@ PHP CLI 在 PATH，Python 3.11+ 安装 cryptography 和 requests 后从仓库根
     php hotel-v3/tests/targets.php
     python hotel-v3/tests/run.py
     php tools/build-release-v3.php
-    python tools/test-upgrade.py release/v3/online-v3-4.1.1
+    python tools/test-upgrade.py release/v3/online-v3-4.1.2
 
 使用隔离环境验证旧接口停用、明文通知字段范围和订单流程。生产定时任务和 Hostex 同步需单独验证。

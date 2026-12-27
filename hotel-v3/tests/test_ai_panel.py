@@ -32,6 +32,10 @@ class Panel(unittest.TestCase):
                     'en':('immediately wake','automatic replies','one thread','every 10 minutes','no live sends','reply decision')}
             for word in (*checks[lang], 'demo.42', 'conversation_id + message_id'):
                 self.assertIn(word,brief)
+            for word in {'zh':('进度回退','历史最高','不得重发'), 'ja':('登録人数の減少','過去の最高値','再送禁止'), 'en':('progress rollback','historical peak','do not resend')}[lang]:
+                self.assertIn(word,brief)
+            for word in ('progress:', 'cnt:', 'reg:', 'pending', 'verified', '1/3', '3/3', 'test_no_send'):
+                self.assertIn(word,brief)
             self.assertNotIn('通知只用于提醒',brief)
             self.assertEqual(brief.split('events[]:\n')[1].splitlines(), [
                 '{"id":int,"type":"message_created","conversation_id":str,"message_id":str,"timestamp":int}',
