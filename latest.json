@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "4.2.4",
+    "version": "4.2.5",
     "min_php": "8.1.34",
-    "size": 214585,
-    "sha256": "c6a037f7327f240d0dc83fd023ee85928ded54b21bf2d746386ac7e7858f2488",
+    "size": 215816,
+    "sha256": "9c52dcb2e33ec13cb9017983d10c4b14bd173814a96f27e789ac3cf4363829a9",
     "notes": {
-        "zh": "同步三语机器人说明和参考客户端。订单取消静默处理，异常状态提醒复核；取消后新消息仍可唤醒 AI，低风险回复仅限授权模板。网站升级不会替换外部机器人。",
-        "ja": "キャンセル自体は通知せず、異常状態は確認を依頼。キャンセル後の新着通知と限定返信の手順を追加。外部ボットは別途更新してください。",
-        "en": "Silent cancellations, abnormal status alerts and independent guest message handling after cancellation. Restricted reply templates. Update the external responder separately."
+        "zh": "按房源独立管理住宿待办。正式取消后停止住宿提醒，继续处理新咨询。支持实时核验空房。外部机器人需单独更新。",
+        "ja": "施設別に滞在タスクを管理し、正式なキャンセル後は通知を停止。新着相談と空室確認に対応。外部ボットは別途更新。",
+        "en": "Isolate stay tasks by property. Retire them on confirmed cancellation while retaining new inquiries and verified availability checks. Upgrade external bots separately."
     }
 }
