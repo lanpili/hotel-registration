@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "4.2.0",
+    "version": "4.2.1",
     "min_php": "8.1.34",
-    "size": 203499,
-    "sha256": "80c609106f683a8f4e88c0a50f72dda5b664d879db0d86c905493f8eabf8dbad",
+    "size": 211737,
+    "sha256": "c804214daf0dafca9621a43747df8e69d450a621a69d36ac3a9ab2a1ef728bd3",
     "notes": {
-        "zh": "Hostex 新订单（1–10人）由代表者统一填报。专属链接可跨设备恢复草稿，已保存证件仅可追加。全员正式提交后锁定，可由管理员开放修改。改善退房失效、人数核对、名簿导出及备份。升级前请完整备份；外部机器人需单独更新。",
-        "ja": "Hostexの新規予約（1～10名）は代表者が全員分を登録。専用リンクで端末を替えて下書きを再開できます。保存済みの書類は追加のみ。提出後の修正には管理者の許可が必要です。更新前にバックアップしてください。外部ボットは別途更新が必要です。",
-        "en": "New Hostex stays for 1–10 people use one representative form. Resume drafts across devices via the private link. Saved documents are append-only. Final submissions lock until reopened by an administrator. Back up before upgrading. Update external bots separately."
+        "zh": "新备份为普通 ZIP，含证件和链接，请私下保存。恢复前预检，迁移后重配外部授权。新增人数待核对标签、链接补全、手机逐人填写、修改对比与浏览位置恢复。更新三语机器人配置说明。",
+        "ja": "新規バックアップは通常の ZIP です。証明書とリンクを含むため非公開で保管してください。復元前の検査、移行後の外部連携再設定、人数確認タグ、リンク補完、スマホ入力、変更履歴と表示位置の復元、3言語のボット設定案内を更新しました。",
+        "en": "Plain ZIP exports contain documents and private links. Store privately. Preview before restoring and reconnect integrations after migration. Adds headcount review tags, missing-link repair, mobile form improvements, change comparisons, scroll restoration and updated bot setup guidance."
     }
 }
