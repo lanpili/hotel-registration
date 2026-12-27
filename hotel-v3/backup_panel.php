@@ -13,12 +13,15 @@ function backup_panel(): void {
     $pass='<input type="password" name="passphrase" autocomplete="new-password" maxlength="256">';
     ?>
 <section class="card">
-<h2><?= $tr('备份容量预检','バックアップ容量の確認','Backup capacity') ?></h2>
+<h2><?= $tr('完整 ZIP 备份','完全 ZIP バックアップ','Full ZIP backup') ?></h2>
+<p class="notice"><?= $tr('ZIP 未加密，含证件和有效邀请链接。请仅存放在安全的非公开位置。','ZIP は非暗号化です。本人確認書類と有効な招待リンクが含まれます。非公開の安全な場所に保存してください。','ZIP files are not encrypted. They include identity documents and active invitation links. Store them privately and securely.') ?></p>
+<?= $form ?><button name="action" value="backup_extra_now" <?= !$s['ok']?'disabled':'' ?>><?= $tr('立即备份到服务器','今すぐサーバーに保存','Back up now on server') ?></button></form>
 <?php $warning=auto_backup_warning();if($warning==='failed'): ?>
 <p class="notice error" role="alert"><?= e(t('自动备份失败，请检查服务器空间和权限。')) ?></p>
 <?php elseif($warning==='overdue'): ?>
 <p class="notice error" role="alert"><?= $tr('本周期尚无成功的自动备份，可能已逾期。请检查定时任务和最近的备份。','今期の自動バックアップが確認できません。期限を過ぎている可能性があります。定期実行の設定と最新のバックアップをご確認ください。','Automatic backup may be overdue. No successful backup was recorded for this period. Check the scheduled task and the latest backup.') ?></p>
 <?php endif; ?>
+<details <?= $s['warn']?'open':'' ?>><summary><?= $tr('容量与限制','容量と上限','Capacity and limits') ?></summary>
 <p><?= $tr('解压后总量','展開後','Expanded') ?>: <?= $mb($s['total']) ?> / 512 MiB · SQLite: <?= $mb($s['db']) ?> / 64 MiB</p>
 <p><?= $tr('附件','添付ファイル','Documents') ?>: <?= $s['files'] ?> / <?= BACKUP_MAX_FILES ?> · <?= $tr('每份最多','1件あたり最大','Per file') ?> 10 MiB</p>
 <p><?= $tr('磁盘可用','ディスク空き','Disk free') ?>: <?= $s['free']===false?'—':$mb($s['free']) ?> · <?= $tr('PHP 单次上传预算','PHP の1回の送信上限（目安）','PHP upload budget per request') ?>: <?= $mb($s['upload']) ?></p>
@@ -29,27 +32,29 @@ function backup_panel(): void {
 <?php endif; ?>
 <?php if(!$s['ok'])notice(backup_limit_error()->getMessage(),true);
 elseif($s['warn'])notice(backup_text('接近备份上限或磁盘空间有限，请尽快检查并保存副本。','上限間近または空き容量が不足しています。確認し、早めにコピーを保存してください。','Near a backup limit or low disk space. Check capacity and save a copy soon.'),true); ?>
-<p class="notice"><?= $tr('恢复后所有旧邀请链接失效。请核对订单后重新发送新链接。','復元すると以前の招待リンクはすべて無効になります。予約を確認し、新しいリンクを再送してください。','Restoring invalidates all previous invitation links. Verify reservations before sending new links.') ?></p>
-<p class="help"><?= $tr('分卷只能解决传输限制，不会提高解压上限。恢复还需容纳当前数据的安全副本。','分割は転送用です。展開上限は変わりません。復元前の安全コピー用の空き容量も必要です。','Volumes address transfer limits only. Restore also needs space for a safety copy of current data.') ?></p>
+</details>
 </section>
-<?php $saved=array_merge(backup_saved_list(true),auto_backup_list()); if($saved): ?>
-<section class="card"><h2><?= $tr('恢复前副本与自动备份','復元前コピー・自動バックアップ','Pre-restore and automatic copies') ?></h2>
-<p class="help"><?= $tr('恢复前的副本不参与自动轮换。请监控磁盘空间。','復元前のコピーは自動削除されません。空き容量をご確認ください。','Pre-restore copies are not rotated. Monitor disk space.') ?></p>
-<?= $form ?><label class="field"><?= $tr('服务器上的明文 ZIP','サーバーの平文 ZIP','Unencrypted ZIP on server') ?><select name="saved">
-<?php foreach($saved as $archive): ?><option value="<?= e($archive['name']) ?>"><?= e($archive['name']) ?> · <?= $mb($archive['size']) ?></option><?php endforeach; ?>
-</select></label><div class="actions"><button name="action" value="backup_extra_saved_check"><?= $tr('恢复预检','復元前の確認','Check before restore') ?></button>
-<button class="secondary" name="action" value="backup_extra_saved_download"><?= e(t('下载')) ?></button></div></form></section>
-<?php endif; ?>
+<section class="card" id="backup-history"><h2><?= $tr('备份历史','バックアップ履歴','Backup history') ?></h2>
+<p class="help"><?= $tr('仅自动备份按份数轮换。手动和恢复前副本需自行删除。','自動保存のみ世代管理されます。手動・復元前のコピーは手動で削除してください。','Retention applies only to automatic backups. Manual and pre-restore copies remain until deleted.') ?></p>
+<?php $saved=backup_history();if(!$saved): ?><p><?= $tr('暂无备份','まだありません','No backups yet') ?></p><?php endif; ?>
+<?php foreach($saved as $archive):
+    $name=$archive['name'];
+    $type=str_starts_with($name,'auto-')?$tr('自动','自動','Automatic'):(str_starts_with($name,'manual-')?$tr('手动','手動','Manual'):$tr('恢复前','復元前','Pre-restore'));
+?>
+<div style="overflow-wrap:anywhere"><strong><?= $type ?></strong> · <?= e($name) ?> · <?= $mb($archive['size']) ?></div>
+<?= $form ?><input type="hidden" name="saved" value="<?= e($name) ?>"><div class="actions">
+<button class="secondary" name="action" value="backup_extra_saved_download"><?= e(t('下载')) ?></button>
+<button class="secondary" name="action" value="backup_extra_saved_check"><?= $tr('恢复预检','復元前の確認','Check before restore') ?></button>
+</div></form>
+<details><summary><?= $tr('删除副本','コピーを削除','Delete copy') ?></summary>
+<?= $form ?><input type="hidden" name="saved" value="<?= e($name) ?>">
+<label><input type="checkbox" required name="confirm_delete" value="1"> <?= $tr('永久删除','完全に削除','Permanently delete') ?> <?= e($name) ?></label>
+<button class="danger" name="action" value="backup_extra_saved_delete"><?= $tr('确认删除','削除を確定','Confirm deletion') ?></button></form></details>
+<?php endforeach; ?></section>
 <section class="card" id="backup-transfer">
-<h2><?= $tr('加密与分卷下载','暗号化・分割ダウンロード','Encryption and split downloads') ?></h2>
-<p class="help"><?= $tr('在有效会话内完成。开始新传输将替换暂存文件，闲置约一小时后可被清理。','セッション中に完了してください。新しい転送で一時ファイルは置き換わり、約1時間後に削除対象になります。','Finish in this session. New transfers replace staged files; cleanup can remove them after one hour.') ?></p>
-<?php if(!$sodium)notice(backup_text('加密与解密需要 PHP Sodium。','暗号化・復号には PHP Sodium が必要です。','Encryption and decryption require PHP Sodium.'),true); ?>
+<h2><?= $tr('下载 ZIP','ZIP をダウンロード','Download ZIP') ?></h2>
 <?= $form ?><input type="hidden" name="action" value="backup_extra_create">
-<div class="grid"><label class="field"><?= $tr('下载格式','ダウンロード形式','Download format') ?>
-<select name="encrypt"><?php if($sodium): ?><option value="1"><?= $tr('加密','暗号化','Encrypted') ?> .hbk (Sodium)</option><?php endif; ?><option value="0"><?= $tr('未加密 ZIP','暗号化なし ZIP','Unencrypted ZIP') ?></option></select></label>
 <label class="field"><?= $tr('分卷大小','分割サイズ','Volume size') ?><select name="volume"><option value="0"><?= $tr('单文件','単一ファイル','Single file') ?></option><?php foreach([1,8,32,64] as $size): ?><option value="<?= $size ?>"><?= $size ?> MiB</option><?php endforeach; ?></select></label>
-<?php if($sodium): ?><label class="field"><?= $tr('加密密码（至少 12 位）','暗号化パスワード（12文字以上）','Encryption password (12+ characters)') ?><?= $pass ?></label><label class="field"><?= $tr('重复密码','再入力','Repeat password') ?><input type="password" name="repeat" autocomplete="new-password" maxlength="256"></label><?php endif; ?></div>
-<p class="help"><?= $tr('密码遗失无法恢复。仅加密本次下载，自动和恢复前的副本仍为明文 ZIP。','パスワードを忘れると復元できません。暗号化は今回の取得のみで、自動・復元前コピーは平文 ZIP です。','Lost passwords cannot be recovered. Only this download is encrypted; automatic and pre-restore copies remain plain ZIP files.') ?></p>
 <button <?= !$s['ok']?'disabled':'' ?>><?= $tr('生成备份','作成','Create backup') ?></button></form>
 <?php if($state&&$state['kind']==='export'):
     $count=(int)ceil($state['size']/$state['part']); ?>
@@ -59,7 +64,11 @@ elseif($s['warn'])notice(backup_text('接近备份上限或磁盘空间有限，
 <?php for($i=1;$i<=$count;$i++): ?><button class="secondary" name="index" value="<?= $i ?>"><?= $i ?> / <?= $count ?></button><?php endfor; ?></div></form>
 <?php elseif($state&&$state['kind']==='checked'): ?>
 <h3><?= $tr('已通过预检，尚未恢复','確認済み・未復元','Checked, not yet restored') ?></h3>
-<p>Schema <?= $state['info']['schema'] ?> · <?= $mb($state['info']['total']) ?> · <?= $tr('附件','添付ファイル','Documents') ?>: <?= $state['info']['files'] ?></p>
+<?php $info=$state['info']; ?>
+<p><?= $tr('校验通过','検証済み','Verified') ?> · <?= e($info['created_at']?:'—') ?> · <?= $tr('版本','バージョン','Version') ?>: <?= e($info['version']?:'—') ?></p>
+<p><?= $tr('酒店','ホテル','Hotels') ?>: <?= $info['hotels'] ?> · <?= $tr('登记记录','登録記録','Records') ?>: <?= $info['records'] ?> · <?= $tr('附件','添付ファイル','Documents') ?>: <?= $info['files'] ?></p>
+<p>Schema <?= $state['info']['schema'] ?> · <?= $mb($state['info']['total']) ?></p>
+<p class="notice"><?= $tr('仅恢复可信来源。系统先保存当前副本。新备份会恢复当时的邀请链接，旧备份将重新生成链接。迁移后请核对新网址并重新授权外部服务。','信頼できるファイルのみ復元してください。復元前に現在のデータを保存します。旧形式では招待リンクを再発行し、新形式では保存時のリンクに戻します。移行後は URL を確認し外部サービスを再認証してください。','Restore only trusted archives. A safety copy is saved first. New backups restore invitation links as of the snapshot; legacy links are reissued. After migration, check the new URL and reconnect external services.') ?></p>
 <?= $form ?><input type="hidden" name="action" value="backup_extra_restore"><input type="hidden" name="id" value="<?= e($state['id']) ?>">
 <?php if($state['encrypted']): ?><label class="field"><?= $tr('再次输入备份密码','パスワードを再入力','Re-enter backup password') ?><?= $pass ?></label><?php endif; ?>
 <label><input required type="checkbox" name="confirm" value="1"> <?= $tr('确认覆盖当前资料。请用备份内的账号重新登录。','現在のデータを上書きし、バックアップのアカウントで再ログインします。','Overwrite current data and sign in again with the restored account.') ?></label>
@@ -68,12 +77,13 @@ elseif($s['warn'])notice(backup_text('接近备份上限或磁盘空间有限，
 <?= $form ?><button class="secondary" name="action" value="backup_extra_cancel"><?= $tr('删除暂存文件','一時ファイルを削除','Remove staged file') ?></button></form>
 <?php endif; ?>
 </section>
-<section class="card"><h2><?= $tr('恢复 ZIP、加密文件或全部分卷','ZIP・暗号化ファイル・全分割ファイルの復元','Restore ZIP, encrypted file or all volumes') ?></h2>
+<section class="card"><h2><?= $tr('恢复 ZIP、旧版 HBK 或全部分卷','ZIP・旧 HBK・全分割ファイルの復元','Restore ZIP, legacy HBK or all volumes') ?></h2>
 <p class="help"><?= $tr('一次选择同一组全部分卷。自动分块上传后先校验，不会立即覆盖。','同じ組の全ファイルをまとめて選択してください。小分けに送信し、上書き前に検証します。','Select all volumes from one set together. Files upload in chunks for validation before any overwrite.') ?></p>
 <form id="backup-upload" method="post" action="admin.php?view=backup"><?= csrf_field() ?>
 <input type="hidden" name="action" value="backup_extra_check"><input type="hidden" name="id" value="">
 <input type="file" multiple required>
-<label class="field"><?= $tr('仅加密备份需要密码','暗号化ファイルのみパスワードが必要です','Password for encrypted backups only') ?><?= $pass ?></label>
+<?php if($sodium): ?><details><summary><?= $tr('旧版 HBK 密码','旧 HBK パスワード','Legacy HBK password') ?></summary><label class="field">HBK <?= $pass ?></label></details>
+<?php else: ?><p><?= $tr('旧版 HBK 需要 PHP Sodium。','旧 HBK には PHP Sodium が必要です。','Legacy HBK requires PHP Sodium.') ?></p><?php endif; ?>
 <button disabled><?= $tr('上传并预检','送信して確認','Upload and check') ?></button> <output aria-live="polite"></output>
 <noscript><?= $tr('分块上传需要 JavaScript。','分割送信には JavaScript が必要です。','Chunked upload requires JavaScript.') ?></noscript></form>
 <script>

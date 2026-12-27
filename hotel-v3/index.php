@@ -118,6 +118,10 @@ $formSignature = registration_form_signature($reference,(int)current_hotel()['id
     <div id="guests"></div>
     <?php if($partyView!==null): ?><p id="duplicateWarning" class="notice" role="status" hidden><?= e($guestText['partyDuplicate']) ?></p><?php endif; ?>
     <div class="submit-bar">
+        <label id="transfer" hidden><span><?= e($guestText['transfer']) ?></span>
+            <progress></progress> <span class="percent"></span>
+        </label>
+        <?php if(!$invitation): ?><button type="button" id="saveLocal" class="secondary" hidden><?= e($guestText['saveLocal']) ?></button><?php endif; ?>
         <?php if($partyView!==null): ?>
         <span id="draftStatus" role="status"><?= $partyView['saved']?e($guestText['partySaved']):'' ?></span>
         <button type="button" id="saveParty" class="secondary"><?= e($guestText['partySave']) ?></button>

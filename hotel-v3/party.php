@@ -253,6 +253,43 @@ function party_buttons(array $form,int $hotel): void {
         echo '<button class="secondary">'.e($label).'</button></form> ';
     }
 }
+function party_delta(array $a,array $b): void {
+    $rows=[];
+    $add=static function($label,$old,$new,$secret=false)use(&$rows){
+        if((string)$old===(string)$new)return;
+        if($secret){$old=$old?'••••':'—';$new=$new?'•••• *':'—';}
+        $rows[]='<tr><th scope="row">'.e($label).'</th><td>'.e((string)$old!==''?(string)$old:'—').'</td><td>'.e((string)$new!==''?(string)$new:'—').'</td></tr>';
+    };
+    foreach(['arrival'=>'入住日期','departure'=>'退房日期','guest_count'=>'入住人数','remarks'=>'备注'] as $field=>$label)
+        $add(t($label),$a[$field]??null,$b[$field]??null);
+    $fields=['name'=>'姓名','address'=>'地址','contact'=>'联系方式','passport'=>'护照号码','age'=>'年龄','sex'=>'性别','nationality'=>'国籍',
+        'previous_place'=>desk_text('前一住宿地','前泊地','Previous stay'),'next_place'=>desk_text('下一住宿地','行先','Next stay'),
+        'passport_mode'=>desk_text('证件类型','書類区分','Document type')];
+    for($i=0;$i<max(count($a['guests']),count($b['guests']));$i++){
+        $prefix='#'.($i+1).' · ';
+        foreach($fields as $k=>$label)$add($prefix.t($label),$a['guests'][$i][$k]??null,$b['guests'][$i][$k]??null,in_array($k,['contact','passport'],true));
+        $add($prefix.desk_text('证件附件','添付書類','Documents'),$a['files'][$i]??0,$b['files'][$i]??0);
+    }
+    if($rows)echo '<table class="party-changes"><thead><tr><th>'.e(desk_text('项目','項目','Field')).'</th><th>'.e(desk_text('修改前','変更前','Before')).'</th><th>'.e(desk_text('修改后','変更後','After')).'</th></tr></thead><tbody>'.implode('',$rows).'</tbody></table>';
+}
+function party_revisions(int $id,array $labels): void {
+    $last=null;$items=[];
+    foreach(rows('SELECT version,action,created_at,snapshot FROM party_history WHERE invitation_id=:id ORDER BY version DESC LIMIT 21',compact('id')) as $item)$items[]=$item;
+    $html=[];
+    foreach(array_reverse($items) as $item){
+        $value=json_decode($item['snapshot'],true);$action=$item['action'];
+        $actor=desk_text('代表者（专属链接）','代表者用リンク','Representative link');
+        if(!in_array($action,['party_save','party_submit'],true)){
+            $actor=desk_text('管理员','管理者','Administrator');
+            if(isset($value['admin']))$actor.=' #'.(int)$value['admin'].' '.(rows('SELECT username FROM admins WHERE id=:id',['id'=>(int)$value['admin']])[0]['username']??'');
+        }
+        ob_start();
+        echo '<details class="party-revision"><summary>'.e('#'.$item['version'].' · '.($labels[$action]??$action).' · '.$item['created_at'].' · '.$actor).'</summary>';
+        if(isset($value['guests'])){if($last!==null)party_delta($last,$value);$last=$value;}
+        echo '</details>'; $html[]=ob_get_clean();
+    }
+    echo implode('',array_slice(array_reverse($html),0,20));
+}
 function party_admin_card(array $booking): void {
     if(!$booking['invitation_id']||$booking['deleted_at']!==null)return;
     $id=(int)$booking['invitation_id'];$form=party_form($id);
@@ -265,9 +302,7 @@ function party_admin_card(array $booking): void {
     party_buttons($form,$hotel);
     $labels=['party_save'=>desk_text('保存草稿','下書き保存','Draft saved'),'party_submit'=>desk_text('正式提交','提出','Submitted'),
         'party_reopen'=>desk_text('开放修改','修正を許可','Reopened'),'party_rotate'=>desk_text('换发链接','リンク再発行','Link replaced')];
-    foreach(rows('SELECT version,action,created_at FROM party_history WHERE invitation_id=:id ORDER BY version DESC LIMIT 30',compact('id')) as $entry){
-        echo '<p class="meta">#'.(int)$entry['version'].' · '.e($labels[$entry['action']]??desk_text('后台修改','管理者が編集','Admin edit')).' · '.e($entry['created_at']).'</p>';
-    }
+    party_revisions($id,$labels);
     echo '</details>';
 }
 function party_drafts(int $hotel): void {
@@ -321,5 +356,5 @@ function party_admin_changed(array $booking): void {
     }
     query('UPDATE party_forms SET version=version+1,draft=:draft,updated_at=:now WHERE invitation_id=:id',
           compact('draft','id')+['now'=>date('c')]);
-    party_history($id,$form['version']+1,'admin_edit',$snapshot);
+    party_history($id,$form['version']+1,'admin_edit',$snapshot+['admin'=>(int)($_SESSION['admin_id']??0)]);
 }

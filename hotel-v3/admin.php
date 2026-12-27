@@ -298,9 +298,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 }
                 $message=t('操作完成。');
             }elseif($action==='restore_backup'){
-                $actor=rows('SELECT id,username FROM admins WHERE id=:id',['id'=>(int)$_SESSION['admin_id']])[0];
-                restore_backup($_FILES['backup']??[]);desk_log('restore_backup',null,null,'ok',$actor);
-                $_SESSION=[];session_destroy();header('Location: admin.php');exit;
+                backup_preview_upload($_FILES['backup']??[]);
             }
             if(is_string($action)){
                 $auditHotel=$auditBooking['hotel_id']??null;
@@ -468,19 +466,16 @@ elseif($newer && class_exists('ZipArchive')): ?>
 <?php elseif($view==='password'): ?>
 <section class="card"><h2><?= e(t('修改密码')) ?></h2><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="password"><div class="grid"><?php field('当前密码','current_password','','password',true);field('新密码','password','','password',true);field('确认密码','confirm','','password',true); ?></div><div class="actions"><button><?= e(t('保存')) ?></button></div></form></section>
 <?php elseif($view==='backup'): ?>
-<div data-panel="backup"><?php backup_panel(); ?></div>
-<section class="card"><h2><?= e(t('完整备份')) ?></h2><p class="muted"><?= e(t('备份包含数据库、酒店设置、管理员和全部上传文件。')) ?></p><div class="notice"><?= e(t('完整备份 ZIP 未加密，包含登记资料和护照文件。请保存在非公开、安全的位置；恢复演练请使用独立测试副本。')) ?></div><a class="button" href="?view=backup&download_backup=1"><?= e(t('下载完整备份')) ?></a></section>
 <section class="card"><h2><?= e(t('自动备份')) ?></h2><p class="help"><?= e(t('按日本时间，每个周期最多备份一次；后台访问或定时任务会执行到期备份。')) ?></p><p class="help"><?= e(t('无人访问时，后台的备份设置不会自行运行；请在 Sakura 设置定时任务，每天调用 maintenance.php。')) ?></p><p class="help"><?= e(t('自动备份按份数保留，不按容量限制；护照文件较多时请留意服务器空间。')) ?></p>
 <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="backup_settings"><div class="grid">
 <label class="field"><span><?= e(t('自动备份')) ?></span><select name="schedule"><?php foreach(['off'=>'不自动备份','daily'=>'每天','weekly'=>'每周','monthly'=>'每月'] as $value=>$label): ?><option value="<?= e($value) ?>" <?= auto_backup_schedule()===$value?'selected':'' ?>><?= e(t($label)) ?></option><?php endforeach; ?></select></label>
 <label class="field"><span><?= e(t('保留份数')) ?></span><input name="retention" type="number" min="1" max="60" value="<?= auto_backup_retention() ?>" required></label></div><div class="actions"><button><?= e(t('保存')) ?></button></div></form>
 <p class="help"><?= e(t('最近自动备份')) ?>：<?= e(setting('auto_backup_last_time')?:t('尚未自动备份')) ?></p>
-<?php foreach(auto_backup_list() as $backup): ?><div class="actions"><span class="help"><?= e($backup['name']) ?> · <?= round($backup['size']/1024/1024,2) ?> MB</span><a class="button secondary" href="?auto_download=<?= e($backup['name']) ?>"><?= e(t('下载')) ?></a></div><?php endforeach; ?>
 </section>
-<section class="card"><h2><?= e(t('恢复')) ?></h2><p class="help"><?= e(desk_text(
-    '选择新版 ZIP 备份。恢复前会自动保存当前完整备份，恢复后请使用备份中的管理员账号重新登录。',
-    '新版のZIPバックアップを選択してください。復元前に現在のデータを自動バックアップします。復元後はバックアップ内の管理者情報で再ログインしてください。',
-    'Choose a ZIP backup from the new system. A full copy of the current data will be saved first. After restoring, sign in with the administrator account from the backup.')) ?></p><form method="post" enctype="multipart/form-data" data-confirm="<?= e(desk_text('确认使用此备份覆盖新版当前数据？','現在のデータを選択したバックアップで上書きしますか？','Overwrite the current data with this backup?')) ?>"><?= csrf_field() ?><input type="hidden" name="action" value="restore_backup"><input type="file" name="backup" accept=".zip" required><div class="actions"><button class="danger"><?= e(t('恢复')) ?></button></div></form></section>
+<p class="help"><?= e(desk_text('选择新版 ZIP 备份或旧版 HBK。预检不会写入登记；核对后再决定是否确认使用此备份覆盖当前资料。',
+    'ZIPバックアップを選択してください。旧 HBK も使用できます。事前確認ではデータを変更しません。復元時は「現在のデータを上書きしますか」を確認してください。',
+    'Choose a ZIP backup or a legacy HBK. Preview does not change records. Only confirm “Overwrite the current data” after checking the contents.')) ?></p>
+<div data-panel="backup"><?php backup_panel(); ?></div>
 <?php elseif($view==='edit'):
 $booking=rows('SELECT * FROM '.roster_bookings_sql().' WHERE id=:id AND hotel_id=:hotel',['id'=>(int)($_GET['id']??0),'hotel'=>$selectedHotelId])[0]??null;
 [$backUrl,$backLabel]=desk_back_link($selectedHotelId,(int)($_GET['id']??0),$scope); ?>
@@ -549,6 +544,7 @@ foreach($issues as $issue): ?><p class="desk-warning"><?= e(desk_issue_label($is
     <img id="previewImage" alt="">
     <p id="previewCaption" class="preview-name"></p>
 </dialog>
-<script src="assets/admin-preview.js"></script>
+<?php if($listView&&!empty($scopeKey)): ?><span hidden id="desk-position" data-key="<?= e($scopeKey).'-'.(int)$page ?>"></span><?php endif; ?>
+<script src="assets/admin-preview.js?v=<?= e(APP_VERSION) ?>"></script>
 <?php endif; ?>
 <?php foot(!$authorized,false,false); ?>

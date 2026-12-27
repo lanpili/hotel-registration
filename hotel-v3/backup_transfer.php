@@ -46,21 +46,12 @@ function backup_password(): string {
 }
 function backup_create(): void {
     $volume=$_POST['volume']??null;
-    $mode=$_POST['encrypt']??null;
-    if(!in_array($volume,['0','1','8','32','64'],true)||!in_array($mode,['0','1'],true))throw backup_invalid();
-    $pass=backup_password();
-    if(($mode==='1'&&(mb_strlen(trim($pass))<12||$pass!==($_POST['repeat']??null)))||
-       ($mode==='0'&&($pass!==''||($_POST['repeat']??'')!==''))){
-        throw new RuntimeException(backup_text('加密需要两次输入相同的至少 12 位密码；不加密请留空。','暗号化には同じパスワードを12文字以上で2回入力し、暗号化しない場合は空欄にしてください。','Enter the same password of at least 12 characters twice, or leave both fields empty for plain ZIP.'));
-    }
+    // Reject old encrypted-export forms rather than silently exposing a plain ZIP.
+    if(!in_array($volume,['0','1','8','32','64'],true)||($_POST['encrypt']??'0')!=='0'||
+        backup_password()!==''||($_POST['repeat']??'')!=='')throw backup_invalid();
     $path=make_backup();
     try{
-        if($mode==='1'){
-            $encrypted=backup_crypt($path,$pass,false);
-            unlink($path);
-            $path=$encrypted;
-        }
-        $ext=$mode==='1'?'hbk':'zip';
+        $ext='zip';
         $size=filesize($path);
         if(!$volume){
             ignore_user_abort(true);
@@ -118,14 +109,37 @@ function backup_chunk(): void {
     header('Content-Type: application/json');
     echo json_encode(['id'=>$state['id'],'offset'=>$offset],JSON_THROW_ON_ERROR);
 }
-function backup_saved(bool $download): void {
+function backup_now(): void {
+    $dir=backup_directory();
+    $path=make_backup();
+    $name='manual-'.date('Ymd-His').'-'.bin2hex(random_bytes(6)).'.zip';
+    if(!rename($path,$dir.'/'.$name)){unlink($path);throw backup_failure();}
+    if(function_exists('desk_log'))desk_log('backup_extra');
+    header('Location: admin.php?view=backup#backup-history',true,303);
+}
+function backup_saved(string $action): void {
     $name=$_POST['saved']??null;
-    $allowed=array_column(array_merge(backup_saved_list(true),auto_backup_list()),'name');
+    $allowed=array_column(backup_history(),'name');
     if(!is_string($name)||!in_array($name,$allowed,true))throw backup_invalid();
     $path=backup_directory().'/'.$name;
     $size=filesize($path);
-    if($download){backup_send($path,$name,0,$size);return;}
+    if($action==='delete'){
+        if(($_POST['confirm_delete']??null)!=='1')throw backup_invalid();
+        if(!unlink($path))throw backup_failure();
+        if(function_exists('desk_log'))desk_log('backup_extra');
+        header('Location: admin.php?view=backup#backup-history',true,303);
+        return;
+    }
+    if($action==='download'){backup_send($path,$name,0,$size);return;}
     if(!$size||$size>BACKUP_TRANSPORT)throw backup_invalid();
+    backup_preview_copy($path,$size);
+}
+function backup_preview_upload(array $upload): never {
+    $path=backup_upload($upload);
+    backup_preview_copy($path,filesize($path));
+    exit;
+}
+function backup_preview_copy(string $path,int $size): void {
     // Pin an independent copy: rotation may run between preview and confirmation.
     $temp=backup_temp();
     try{
@@ -143,7 +157,7 @@ function backup_check_transfer(bool $restore): void {
     $password=backup_password();
     if(!$encrypted&&$password!=='')throw backup_crypto_error();
     if($restore&&($_POST['confirm']??null)!=='1')throw backup_invalid();
-    if($encrypted)$path=backup_crypt($path,$password,true);
+    if($encrypted)$path=backup_decrypt($path,$password);
     try{
         if(!$restore){
             $info=backup_inspect($path);
@@ -165,8 +179,10 @@ function backup_action(string $action): void {
     switch($action){
         case 'backup_extra_create':backup_gc();backup_create();break;
         case 'backup_extra_part':backup_part();break;
-        case 'backup_extra_saved_download':backup_saved(true);break;
-        case 'backup_extra_saved_check':backup_saved(false);break;
+        case 'backup_extra_now':backup_gc();backup_now();break;
+        case 'backup_extra_saved_delete':backup_saved('delete');break;
+        case 'backup_extra_saved_download':backup_saved('download');break;
+        case 'backup_extra_saved_check':backup_saved('check');break;
         case 'backup_extra_chunk':backup_chunk();break;
         case 'backup_extra_check':backup_check_transfer(false);break;
         case 'backup_extra_restore':backup_check_transfer(true);break;

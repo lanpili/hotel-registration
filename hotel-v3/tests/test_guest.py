@@ -267,6 +267,35 @@ class Browser(Site):
         p.wait_for_selector('a[href*="view=settings"]')
         self.assertEqual(self.errors,[])
 
+    def test_mobile_local_actions(self):
+        p = self.p
+        p.set_viewport_size({'width':320, 'height':720})
+        p.fill('[name=remarks]', 'Draft')
+        for selector in ('#saveLocal', '#submitButton'):
+            self.assertTrue(p.evaluate("""s=>{
+                const b=document.querySelector(s), r=b?.getBoundingClientRect();
+                return !!r && r.bottom<=innerHeight && r.height>=44 &&
+                    b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+            }""", selector))
+        p.click('#saveLocal')
+        self.wait_draft()
+        self.assertEqual(p.evaluate('(async()=> (await readDraft()).booking.remarks)()'), 'Draft')
+
+    def test_local_leave_guard_only_until_durable_save(self):
+        p = self.p
+        guard = "!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))"
+        p.fill('[name=remarks]', 'Synthetic')
+        self.assertTrue(p.evaluate(guard))
+        self.wait_draft()
+        self.assertFalse(p.evaluate(guard))
+        p.select_option('[name="guests[0][passport_mode]"]', 'copy')
+        self.attach()
+        p.evaluate('saveDraft()')
+        self.assertTrue(p.evaluate(guard))
+        p.check('#saveFiles')
+        p.wait_for_function('async()=> (await readDraft()).guests[0].files.length===1')
+        self.assertFalse(p.evaluate(guard))
+
     def test_switch_language_warns_before_losing_unsaved_files(self):
         self.fill_valid()
         self.confirm=False

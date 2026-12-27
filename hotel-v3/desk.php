@@ -227,6 +227,7 @@ function desk_pending_guests(array $booking,array $guests): bool {
 function desk_flags():array {
     return [''=>desk_text('全部记录','全件','All records'),
         'ready'=>desk_text('基本资料齐全','基本情報あり','Basic fields complete'),
+        'review'=>desk_text('需人工核对','要確認','Needs review'),
         'missing'=>desk_text('资料待补','記入不足','Incomplete'),
         'duplicate'=>desk_text('疑似重复','重複候補','Possible duplicates')];
 }
@@ -241,6 +242,8 @@ function desk_flag_sql(string $flag,bool $deleted=false):string {
     // row can match a live guest, but cannot cause a warning on a live row.
     $activeOnly=$deleted?'':' AND candidate.deleted_at IS NULL';
     return match($flag){
+        'review'=>"EXISTS(SELECT 1 FROM invitations iv LEFT JOIN party_forms pf ON pf.invitation_id=iv.id
+            WHERE iv.id=b.invitation_id AND iv.hotel_id=b.hotel_id AND (iv.status='cancelled' OR pf.locked=0 OR pf.submitted_total<>iv.guest_count))",
         'missing'=>$missing,'ready'=>"NOT $missing",
         'duplicate'=>"b.id IN (SELECT booking_id FROM (
             SELECT g.booking_id,candidate.deleted_at IS NULL AS active,

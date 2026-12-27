@@ -23,19 +23,50 @@ class InviteBackup(unittest.TestCase):
             UPDATE bookings SET invitation_id=42,arrival='2027-03-03',departure='2027-03-05';
         """)
 
-    def test_backup_does_not_export_guest_capabilities(self):
+    def test_portable_restore_across_installations(self):
         self.link()
-        with zipfile.ZipFile(self.make()) as z:
-            for name in z.namelist():
-                self.assertFalse(b'secretABCdef1234' in z.read(name), name)
-        self.assertEqual(self.db.execute('SELECT token FROM invitations').fetchone(), ('secretABCdef1234',))
+        self.db.executescript("""
+            UPDATE invitations SET party_mode=1,departure='2099-03-05',expires_at=4102444800;
+            INSERT INTO party_forms(invitation_id,reference,draft,updated_at) VALUES(42,'draft','{"name":"Demo"}','now');
+            INSERT INTO party_history VALUES(42,1,'party_save','now',NULL,NULL,'historical');
+            INSERT INTO admin_audit(occurred_at,admin_id,operator,action,outcome) VALUES('today',1,'demo','edit','ok');
+            INSERT INTO settings VALUES('integration_secret','SENSITIVE-KEY'),('hostex_api_token','SENSITIVE-KEY'),
+                ('base_url','https://old.invalid/register/'),('default_room_1','102');
+            INSERT INTO integration_tokens(token_hash,hotel_ids,created_at) VALUES('SENSITIVE-HASH','1','now');
+            INSERT INTO login_throttle VALUES('SENSITIVE-IP',1,0);
+        """)
+        test_backup.Backup.document(self,6)
+        self.file.write_bytes(b'PDF123')
+        archive=self.make()
+        with zipfile.ZipFile(archive) as z:
+            snapshot=z.read('hotel.sqlite')
+            self.assertNotIn(b'SENSITIVE-',snapshot)
+            self.assertNotIn(b'old.invalid',snapshot)
+            self.assertIn(b'secretABCdef1234',snapshot)
+            manifest=json.loads(z.read('manifest.json'))
+            self.assertTrue(manifest['app_version'])
+        dest=test_backup.Backup()
+        self.addCleanup(dest.doCleanups)
+        dest.setUp()
+        dest.db.executescript('DELETE FROM guests; DELETE FROM bookings; DELETE FROM hotels; DELETE FROM settings;')
+        self.assertEqual(dest.restore(archive),'ok')
+        self.assertEqual(dest.file.read_bytes(),b'PDF123')
+        self.assertEqual(dest.php('echo invitation_resolve("secretABCdef1234")["order_id"];'),'original')
+        self.assertEqual(dest.db.execute('SELECT draft FROM party_forms').fetchone(),('{"name":"Demo"}',))
+        self.assertEqual(dest.db.execute('SELECT snapshot FROM party_history').fetchone(),('historical',))
+        self.assertEqual(dest.db.execute('SELECT action FROM admin_audit').fetchone(),('edit',))
+        self.assertEqual(dest.db.execute('SELECT * FROM integration_tokens').fetchall(),[])
+        self.assertEqual(dest.php('echo setting("default_room_1");'),'102')
 
-    def test_restore_reissues_links_even_for_reused_ids_and_repeat_restore(self):
+    def test_legacy_restore_reissues_links_even_for_reused_ids_and_repeat_restore(self):
         self.link()
         archive = self.make()
         # Even a supplied snapshot containing valid-looking tokens is untrusted.
         with zipfile.ZipFile(archive) as z:
             manifest = z.read('manifest.json')
+        legacy=json.loads(manifest)
+        legacy.pop('app_version',None)
+        manifest=json.dumps(legacy)
         self.db.executescript("""
             INSERT INTO invitations(id,hotel_id,source,order_id,token,arrival,departure,guest_count,status,expires_at)
                 VALUES(43,1,'demo','cancelled','cancelledABC1234','2027-03-03','2027-03-05',2,'cancelled',1900000000);
@@ -74,7 +105,7 @@ class InviteBackup(unittest.TestCase):
         for safety in (self.private/'backups').glob('before-restore-*.zip'):
             with zipfile.ZipFile(safety) as z:
                 snapshot = z.read('hotel.sqlite')
-                self.assertFalse(any(token.encode() in snapshot for token in seen))
+                self.assertTrue(any(token.encode() in snapshot for token in seen))
 
     def test_pre_invitation_backup_does_not_adopt_live_links(self):
         archive = self.make()

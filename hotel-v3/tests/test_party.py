@@ -17,7 +17,7 @@ class Party(test_guest.Site):
             "session_id('partytest');require 'app.php';" + code], cwd=self.root, text=True)
 
     def test_schema(self):
-        self.assertEqual(self.php('echo APP_VERSION, ":", APP_SCHEMA_VERSION;'), '4.2.0:6')
+        self.assertEqual(self.php('echo APP_VERSION, ":", APP_SCHEMA_VERSION;'), '4.2.1:6')
         self.assertTrue({'party_forms', 'party_files', 'party_history'} <=
                         {x[0] for x in self.sql("SELECT name FROM sqlite_master WHERE type='table'")})
         self.assertIn('party_mode', [x[1] for x in self.sql('PRAGMA table_info(invitations)')])
@@ -162,6 +162,32 @@ class Party(test_guest.Site):
         self.assertEqual(self.sql('SELECT action FROM party_history ORDER BY version'),
             [('party_submit',),('party_reopen',),('party_save',),('party_rotate',),('party_submit',)])
 
+    def test_backup_draft_resumes_at_new_origin_and_path(self):
+        import shutil
+        self.link();self.admin_start()
+        self.assertTrue(self.post(self.payload(),test_guest.PDF)[1]['ok'])
+        archive=self.php("require 'backup.php';echo make_backup();")
+        moved=self.root/'moved'
+        moved.mkdir()
+        for src in self.root.glob('*.php'):
+            shutil.copy(src,moved)
+        shutil.copytree(self.root/'assets',moved/'assets')
+        code=("require 'app.php';require 'backup.php';"
+              "query(\"INSERT INTO admins VALUES(1,'setup','temporary')\");"
+              "backup_restore_path("+json.dumps(archive)+");")
+        subprocess.run(['php','-d','session.save_path=.', '-r',code],cwd=moved,check=True)
+        self.url=self.url.replace('127.0.0.1','localhost')+'moved/'
+        self.url42=self.url+'index.php?lang=en&r=demo123456789012'
+        form=self.payload(True)
+        self.assertEqual(form['party_version'],'1')
+        self.assertTrue(self.post(dict(form,upload_count='0'))[1]['ok'])
+        self.assertEqual(self.sql('SELECT locked FROM party_forms'),[(0,)])
+        with test_guest.sqlite3.connect(moved/'private/hotel.sqlite') as db:
+            self.assertEqual(db.execute('SELECT locked FROM party_forms').fetchone(),(1,))
+            self.assertEqual(db.execute('SELECT count(*) FROM files').fetchone(),(1,))
+            self.assertEqual(db.execute('SELECT count(*) FROM party_history').fetchone(),(2,))
+        db.close()
+
     def test_backup_of_pending_and_promoted_documents(self):
         import zipfile
         self.link();self.admin_start()
@@ -174,17 +200,16 @@ class Party(test_guest.Site):
                 pdfs=[n for n in z.namelist() if n.endswith('.pdf')]
                 self.assertEqual(len(pdfs),1)
                 self.assertEqual(z.read(pdfs[0]),test_guest.PDF)
-                self.assertNotIn(b'demo123456789012',z.read('hotel.sqlite'))
+                self.assertIn(b'demo123456789012',z.read('hotel.sqlite'))
             self.db.executescript("UPDATE party_forms SET version=1000;DELETE FROM party_history;")
             self.assertEqual(self.php(backup+'backup_restore_path('+json.dumps(path)+'); echo "ok";'),'ok')
             self.assertEqual(self.sql('SELECT locked,version FROM party_forms'),[(locked,locked+1)])
             self.assertEqual(self.sql('SELECT COUNT(*) FROM party_history'),[(locked+1,)])
             self.assertEqual(self.sql('PRAGMA foreign_key_check'),[])
             self.assertEqual(self.sql('SELECT count(*) FROM hostex_dirty'),[(0,)])
-            with self.assertRaises(HTTPError) as e:urlopen(self.url42)
-            self.assertEqual(e.exception.code,410);e.exception.close()
-            token=self.sql('SELECT token FROM invitations')[0][0]
-            self.url42=self.url42.split('&r=')[0]+'&r='+token
+            with urlopen(self.url42,timeout=4) as restored:
+                self.assertEqual(restored.status,200)
+            self.assertEqual(self.sql('SELECT token FROM invitations'),[('demo123456789012',)])
             if not locked:
                 self.assertTrue(self.post(dict(self.payload(True),upload_count='0'))[1]['ok'])
         self.assert_one()

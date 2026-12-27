@@ -165,7 +165,7 @@ def test_manual_sync():
 
 def test_relay_interlock():
     run_php(r"""
-    function relay_health(){return ['enabled'=>true];}
+    function relay_accepts(){return true;}
     $c=['enabled'=>true,'mapping'=>[78=>1],'properties'=>[78=>'Sun']]+hx_config();hx_store($c);
     rejects(fn()=>hostex_admin('hostex_disable'));check(hx_config()===$c);
     $c['enabled']=false;hx_store($c);$_POST=['mapping'=>[]];
@@ -199,7 +199,7 @@ def test_tag_api():
     rejects(fn()=>hx_api('POST',$path,$body));
     $c['tags']=true;hx_store($c);
     foreach(['POST','DELETE'] as $method){
-        foreach(['未登记','部分登记','登记完成'] as $tag){
+        foreach(['未登记','部分登记','人数待核对','登记完成'] as $tag){
             hx_api($method,$path,['tag_name'=>$tag]);
             check($options[CURLOPT_CUSTOMREQUEST]===$method && json_decode($options[CURLOPT_POSTFIELDS],true)===['tag_name'=>$tag]);
         }
@@ -219,7 +219,7 @@ def test_progress_panel():
     foreach(['zh'=>'登记进度','ja'=>'登録状況','en'=>'Registration progress'] as $lang=>$title){
         $html=panel();check(str_contains($html,$title));
         foreach(['link','status','progress','remaining'] as $key)check(substr_count($html,'readonly value="{{cf.registration_'.$key.'}}"')===1);
-        foreach(['pending','partial','complete','n/N','未登记','部分登记','登记完成'] as $word)check(str_contains($html,$word));
+        foreach(['pending','partial','complete','n/N','未登记','部分登记','人数待核对','登记完成'] as $word)check(str_contains($html,$word));
         check(preg_match('~<form [^>]*><input name="csrf">((?:(?!</form>).)*)value="hostex_progress"~s',$html,$m));
         foreach(['progress','tags'] as $key)check(str_contains($m[1],'name="'.$key.'"')&&!str_contains($m[1],'checked'));
     }

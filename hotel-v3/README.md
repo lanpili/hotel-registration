@@ -1,6 +1,6 @@
 # Hotel Registration 4
 
-Current version: **4.2.0**. The application ID, installation folder and package prefixes retain `v3` for compatibility with installed updaters. Do not move the existing site. Hostex notifications are optional and disabled by default. See INTEGRATION.md before connecting a single consumer. Do not enable a second automatic responder.
+Current version: **4.2.1**. The application ID, installation folder and package prefixes retain `v3` for compatibility with installed updaters. Do not move the existing site. Hostex notifications are optional and disabled by default. See INTEGRATION.md before connecting a single consumer. Do not enable a second automatic responder.
 
 ## 从 3.1.8 / 3.5.0 / 3.5.1 / 3.6.0 / 3.7.0–3.7.4 升级与验收
 
@@ -8,10 +8,10 @@ Current version: **4.2.0**. The application ID, installation folder and package 
 
 固定链接不读取历史。已有分批记录、超过 10 人的新订单和普通第三方 API 邀请沿用原流程。已取消或已到预订退房日东京时间 11:00 的链接失效；上游改期或取消须先同步到本地。换发链接会立即使旧链接失效，核对 Hostex 同步结果后由管理员私发。升级前请停写并备份程序、数据库和附件；结构 6 不能仅靠覆盖旧程序回滚。
 
-4.2.0 使用主数据库结构 6。保留原订单链接与登记关联。旧登记直查和通知领取接口已停用；升级网站不会自动替换外部机器人。请在「系统设置 → 外部系统对接」重新复制接入说明；先停止旧消费者，再启用新版，不能让两套程序同时回复。通知地址可直接读取明文标识，仅将完整说明交给可信 AI。无需登记网站密钥，Hostex 凭据仍须独立安全配置。
+4.2.1 使用主数据库结构 6。保留原订单链接与登记关联。旧登记直查和通知领取接口已停用；升级网站不会自动替换外部机器人。请在「系统设置 → 外部系统对接」重新复制接入说明；先停止旧消费者，再启用新版，不能让两套程序同时回复。通知地址可直接读取明文标识，仅将完整说明交给可信 AI。无需登记网站密钥，Hostex 凭据仍须独立安全配置。
 
 1. 安排维护时段，暂停外部写入及队列任务。确认有数据库快照、附件和升级临时文件所需空间。保留网站目录、完整数据库、`private` 及站外对接密钥的受保护副本。旧版生成 ZIP 成功不等于可恢复：先在隔离副本演练，不要在正式网站试恢复。
-2. 管理后台 → 系统更新（新版在系统设置中） → 检查更新。确认版本、备份和恢复密钥后再安装。旧通用通知不会重发。结构 2、3 或 4 的旧库在首次请求时先保存迁移前 SQLite 快照，再逐步迁移至 5。数据库迁移失败时停止写入并查日志。
+2. 管理后台 → 系统更新（新版在系统设置中） → 检查更新。确认版本、备份和恢复密钥后再安装。旧通用通知不会重发。结构 2 到 5 的旧库在首次请求时先保存迁移前 SQLite 快照，再逐步迁移至 6。数据库迁移失败时停止写入并查日志。
 3. 检查各酒店记录、原附件、住宿者名簿、管理员日志及已配置的 Hostex 订单通知，再恢复服务。**回退**时停写，保留新库和新附件；配套恢复旧程序、旧数据库和同期附件，单独核对迁移后的新增记录。`recovery.php` 只回退程序。网站搬迁或整库恢复不同于更新，恢复后应重配外部授权并重新对账。
 4. 不再接收订单快照。如曾自行配置计划任务，请先停止调用 `orders_import.php`。更新器覆盖三个旧入口并停用其功能，不删除历史私有快照、登记、附件和操作日志。订单匹配与提醒由外部系统负责。
 
@@ -35,7 +35,7 @@ Current version: **4.2.0**. The application ID, installation folder and package 
 
 每家酒店继续使用固定链接，默认店为 `index.php`，其他店为 `index.php?hotel=<slug>`。无需导入订单或创建不同语言的链接。按以下优先级选择语言：手动选择（同一站点目录的浏览器 Cookie，180 天，仅语言码）→ `lang` 参数 → 浏览器 `Accept-Language` 中权重最高的受支持语言 → 英语。支持简中、繁中、日语、英语、韩语。`zh-Hant`、港澳台默认繁中，`zh-Hans` 优先简中。后台语言独立，发送登记时使用表单显示语言。
 
-普通链接切换前会尝试保存已编辑的文字草稿。专属链接不暂存个人资料或证件，仅在当前标签页暂存待核实的回执凭据。数据库恢复后原专属链接失效，请重新核实订单并分发新链接。未选择暂存证件时，请按提示重新选择附件；不要在共用设备勾选证件暂存。浏览器禁用 Cookie 后不保证记住选择。
+普通链接切换前会尝试保存已编辑的文字草稿。专属链接不暂存个人资料或证件，仅在当前标签页暂存待核实的回执凭据。新版 ZIP 恢复时保留备份中的专属码。旧格式恢复会换发；网址变更时重新核对并更新外部链接。未选择暂存证件时，请按提示重新选择附件；不要在共用设备勾选证件暂存。浏览器禁用 Cookie 后不保证记住选择。
 ## Local use
 
 The V3 application, database, and uploaded documents are stored under hotel-v3/private. First startup creates only the V3 schema and no hotel. Set the first administrator, then add the first hotel in Hotel management.
@@ -84,3 +84,8 @@ The public form includes a low-friction honeypot against simple automated spam. 
 
 Use only an authorized distribution channel. A private repository does not permit anonymous downloads. The admin page also accepts a trusted backend update ZIP.
 See INTEGRATION.md in the source repository for the first upgrade and release instructions.
+## 4.2.1 · 更换主机或路径
+
+1. 暂停写入和旧主机定时任务。备份页选择生成单一 ZIP，或在服务器上立即保存并下载。普通 ZIP、分卷均不加密，含管理员密码散列、证件、草稿和有效链接，切勿放在公共目录。请在 Web 服务器层禁止访问 private/，并从未登录的浏览器验证拒绝访问。保留独立站外副本。自动备份按设定份数轮换，手工及恢复前副本另行管理。
+2. 新机安装同版或兼容新版，初始化管理员，进入备份页，上传 ZIP 或齐全的分卷。旧 HBK 仍须原密码及 Sodium。核对预检版本、日期、酒店、记录、附件及完整性后再确认。恢复会覆盖当前资料而非合并，完成后以备份中的管理员账号登录。仅导入可信来源。
+3. 对照正式记录、名簿、草稿、证件和修订。恢复会回到备份时的邀请状态，复核此后取消、过期或换发的链接。若更换域名或路径，旧网址不会自动跳转；核实公开地址及房源映射，重新授权外部服务，复核专属链接、AI 通知和任务后只开启一套同步。网站原地在线升级与导入备份不同。

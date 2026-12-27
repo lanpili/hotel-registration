@@ -1,5 +1,10 @@
 # Hotel relay inbox
 
+### 4.2.1 人数口径与机器人配置
+
+从后台复制新说明，先做不发信、不改订单的演练。总人数只取 `number_of_guests`，不合计或改写成人、儿童、婴儿字段。登记进度 n/n 不证明与预订一致；人数不符时先核实，不删已交资料。只有单独授权、已确认只影响 Hostex 的渠道，且明确回复同一条已核实的询问、与有效住宿锁定的正式名单相符时，才能受控写一次。`count-sync` 表示外部机器人的受限动作，不是网站接口或本示例自带命令。写后核对 Hostex 和登记站；`site_pending` 仅表示登记站待核，结果不明不重试。配置说明不会授权、安装或更新运行中的机器人。
+
+
 Run on the bot host, not the public web server. Requires Python 3.9+ with SQLite and TLS, a POSIX filesystem (Linux/macOS) and a dedicated local account. Standard library only. No Hostex credentials or guest-send capability. Use **one receiver and one consumer per queue**.
 
 ## Setup

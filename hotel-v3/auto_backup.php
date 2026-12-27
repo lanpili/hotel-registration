@@ -5,16 +5,23 @@ function auto_backup_schedule(): string {
 }
 function auto_backup_retention(): int { return max(1,min(60,(int)(setting('auto_backup_retention')?:14))); }
 function auto_backup_list(): array { return backup_saved_list(false); }
-function backup_saved_list(bool $safety): array {
+function backup_saved_list(bool $safety,bool $manual=false): array {
     $dir=PRIVATE_DIR.'/backups';if(is_link($dir)||!is_dir($dir))return [];
     $out=[];
     $pattern=$safety?'/\Abefore-restore-\d{8}-\d{6}-(?:[a-f0-9]{6}|[a-f0-9]{12})\.zip\z/':'/\Aauto-\d{8}-\d{6}-[a-f0-9]{6}\.zip\z/';
+    if($manual)$pattern='/\Amanual-\d{8}-\d{6}-[a-f0-9]{12}\.zip\z/';
     foreach(scandir($dir) as $name){
         $path=$dir.'/'.$name;
         if(preg_match($pattern,$name)&&!is_link($path)&&is_file($path))$out[]=['name'=>$name,'size'=>filesize($path)];
     }
     usort($out,static fn($a,$b)=>strcmp($b['name'],$a['name']));
     return $out;
+}
+function backup_history(): array {
+    $all=array_merge(backup_saved_list(true),auto_backup_list(),backup_saved_list(false,true));
+    $stamp=static fn($file)=>preg_replace('/^[a-z-]+/','',$file['name']);
+    usort($all,static fn($a,$b)=>strcmp($stamp($b),$stamp($a)));
+    return $all;
 }
 function put_setting(string $key,string $value): void { query('INSERT OR REPLACE INTO settings(key,value) VALUES(:key,:value)',['key'=>$key,'value'=>$value]); }
 function trim_auto_backups(?string $verified=null): void {

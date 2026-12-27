@@ -40,6 +40,118 @@ class RepresentativeUI(test_guest.Site):
         self.assertNotIn('DO-NOT-SHOW', response.text())
         return p
 
+    def test_mobile_advance_after_edit_not_mid_typing(self):
+        for code in ('en', 'zh', 'zh-TW', 'ko', 'ja'):
+            p = self.open_form(width=320, lang=code)
+            self.fill_guest(p, 0, next_place='')
+            last = p.locator('[name="guests[0][next_place]"]')
+            last.press_sequentially('Next town')
+            self.assertEqual(last.input_value(), 'Next town')
+            self.assertTrue(last.is_visible())
+            last.blur()
+            p.wait_for_selector('.guest-card:nth-child(2)[open]', timeout=1200)
+            self.assertFalse(last.is_visible())
+            p.click('.guest-card:first-child summary')
+            last.fill('Correction')
+            p.click('[name="guests[0][contact]"]')
+            self.assertTrue(last.is_visible())
+            p.click('#submitButton')
+            self.assertEqual(p.evaluate('document.activeElement.name'), 'guests[1][passport_mode]')
+            p.context.close()
+
+    def test_mobile_leave_guard(self):
+        p = self.open_form()
+        guard = "!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))"
+        self.assertFalse(p.evaluate(guard))
+        p.fill('[name=remarks]', 'Synthetic edit')
+        self.assertTrue(p.evaluate(guard))
+        self.save(p)
+        self.assertFalse(self.dialogs)
+        self.assertFalse(p.evaluate(guard))
+        p.select_option('[name="guests[0][passport_mode]"]', 'copy')
+        self.attach(p, 0)
+        self.assertTrue(p.evaluate(guard))
+        p.fill('[name="guests[0][name]"]', 'Synthetic')
+        self.save(p)
+        self.assertFalse(self.dialogs)
+        self.assertFalse(p.evaluate(guard))
+
+    def test_mobile_photo_transfer(self):
+        p = self.open_form(width=320)
+        p.fill('[name="guests[0][name]"]', 'Synthetic')
+        p.select_option('[name="guests[0][passport_mode]"]', 'copy')
+        p.evaluate("""async()=>{
+            const canvas=document.createElement('canvas');
+            canvas.width=canvas.height=1100;
+            const ctx=canvas.getContext('2d'), pixels=ctx.createImageData(1100,1100);
+            for(let i=0;i<pixels.data.length;i++)pixels.data[i]=Math.random()*256;
+            ctx.putImageData(pixels,0,0);
+            const blob=await new Promise(resolve=>canvas.toBlob(resolve));
+            if(blob.size<=uploadLimits.image)throw Error('test image too small');
+            const dt=new DataTransfer();
+            dt.items.add(new File([blob],'synthetic.png',{type:'image/png'}));
+            const input=document.querySelector('input[type=file]');
+            input.files=dt.files;
+            input.dispatchEvent(new Event('change',{bubbles:true}));
+        }""")
+        p.wait_for_selector('.file-preview img')
+        self.assertTrue(p.evaluate('cards[0].uploads.files()[0].size<=uploadLimits.image'))
+        events = []
+        p.on('console', lambda msg: events.append(msg.text) if msg.text=='measured' else None)
+        p.evaluate("""()=>{
+            const send=XMLHttpRequest.prototype.send;
+            XMLHttpRequest.prototype.send=function(data){
+                this.upload.addEventListener('progress',e=>{
+                    const meter=document.querySelector('.submit-bar progress');
+                    if(e.loaded && meter?.offsetHeight && meter.value===e.loaded && meter.max===e.total)
+                        console.log('measured');
+                });
+                return send.call(this,data);
+            };
+        }""")
+        self.save(p)
+        self.assertIn('measured', events)
+        self.assertTrue(p.is_visible('.saved-files'))
+
+    def test_mobile_next_summary_tap_and_resume(self):
+        p = self.open_form(width=320)
+        self.fill_guest(p, 0, next_place='')
+        p.fill('[name="guests[0][next_place]"]', 'Town')
+        p.click('.guest-card:last-child summary')
+        self.assertTrue(p.is_visible('[name="guests[1][name]"]'))
+        self.assertFalse(p.is_visible('[name="guests[0][name]"]'))
+        self.save(p)
+        self.assertTrue(p.is_visible('[name="guests[1][name]"]'))
+        self.assertFalse(p.is_visible('[name="guests[0][name]"]'))
+
+    def test_mobile_optional_correction_and_cancelled_reload(self):
+        context = self.browser.new_context(viewport={'width': 360, 'height': 740},
+                                           is_mobile=True, has_touch=True)
+        p = self.open_form(context=context)
+        data = dict(self.data, action='party_save', remarks='', arrival='2037-01-09T13:17',
+                    departure='2037-01-11T11:00')
+        for key in (*self.token, 'r', 'party_version'):
+            data[key] = p.input_value(f'[name="{key}"]')
+        data['guests[0][passport]'] = 'SYNTHETIC999'
+        self.assertEqual(self.post(data, test_guest.PDF)[0], 200)
+        p.reload()
+        p.select_option('[name=guest_count]', '2')
+        last = p.locator('[name="guests[0][next_place]"]')
+        last.fill('')
+        last.press_sequentially('New place')
+        optional = p.locator('[name="guests[0][passport]"]')
+        optional.tap()
+        optional.press_sequentially('TEST888')
+        self.assertEqual(optional.input_value(), 'TEST888')
+        self.confirm = False
+        with p.expect_event('dialog') as dialog:
+            p.evaluate('setTimeout(() => location.reload(), 0)')
+        self.assertEqual(dialog.value.type, 'beforeunload')
+        self.assertEqual(optional.input_value(), 'TEST888')
+        optional.blur()
+        p.wait_for_selector('.guest-card:nth-child(2)[open]')
+        self.assertFalse(optional.is_visible())
+
     def test_party_prefill_private_notice_and_adjustable_total(self):
         for code, children, anyone in [('en', 'children', 'Anyone'), ('zh', '儿童', '任何人'),
                                       ('zh-TW', '兒童', '任何人'), ('ja', 'お子様', '誰でも'),

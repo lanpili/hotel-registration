@@ -110,6 +110,39 @@ function duplicateNames(){
     const names=cards.map(({fields})=>fields.name.value.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()).filter(Boolean);
     return names.length!==new Set(names).size;
 }
+// Only advance on a new completion. Reopening a finished card for an
+// optional correction or an extra attachment must keep it open.
+const mobile=matchMedia('(max-width: 700px)');
+let tapping=false;
+document.addEventListener('pointerdown',()=>{tapping=true;},true);
+document.addEventListener('pointercancel',()=>{tapping=false;},true);
+document.addEventListener('pointerup',()=>{tapping=false;},true);
+function advance(entry,summary=null){
+    if(!entry.advance || tapping || draftDisabled || !mobile.matches || !entry.card.open)return;
+    const focused=document.activeElement;
+    if(entry.card.contains(focused) && focused.matches('input:not([type=file]),textarea'))return;
+    const next=cards.slice(entry.index+1).find(other=>!other.card.hidden&&!other.complete);
+    entry.advance=false;
+    if(!next)return;
+    entry.card.open=false;
+    // The summary's native click action runs after bubbling.
+    if(!summary || !next.card.contains(summary))next.card.open=true;
+    if(focused===document.body || entry.card.contains(focused))next.card.scrollIntoView({block:'start'});
+}
+// A blur between pointerdown and click must never move the tap target.
+guestList.addEventListener('focusout',event=>{
+    const entry=cards.find(e=>e.card.contains(event.target));
+    if(entry&&!tapping)setTimeout(()=>{
+        if(!entry.card.contains(document.activeElement))advance(entry);
+    },0);
+});
+document.addEventListener('click',event=>{
+    for(const entry of cards){
+        if(entry.card.contains(event.target)){
+            if(event.target.closest('summary'))entry.advance=false;
+        }else advance(entry,event.target.closest('summary'));
+    }
+});
 function updateFiles(){
     if(partyVersion)document.getElementById('duplicateWarning').hidden=!duplicateNames();
     let done=0, count=0;
@@ -123,6 +156,11 @@ function updateFiles(){
         const state=entry.card.querySelector('.guest-state'),complete=!guestIssue(entry);
         state.textContent=complete?copy.complete:copy.incomplete;
         state.classList.toggle('complete',complete);
+        if(complete!==entry.complete){
+            entry.advance=complete && entry.complete===false && !restoringDraft && mobile.matches;
+            entry.complete=complete;
+            if(entry.advance) setTimeout(()=>advance(entry),0);
+        }
         if(complete)++done;
     }
     document.getElementById('guestProgress').textContent=copy.progress.replace('{done}',done).replace('{count}',count);
@@ -134,9 +172,20 @@ function updateFiles(){
     if(saved)total.textContent=copy.partyFiles.replace('{count}',saved)+' · '+total.textContent;
     total.classList.toggle('over',over);
 }
-function saveSoon(){saveDraft().catch(error=>{draftStatus.textContent=draftFailure(error);});}
+function saveSoon(){return saveDraft().catch(error=>{draftStatus.textContent=draftFailure(error);});}
+let editVersion=0, leaving=false;
+function unsavedFiles(){
+    return cards.some(({card,fields,uploads})=>!uploads.ready() ||
+        (uploads.files().length && (card.hidden || fields.passport_mode.value!=='copy' || !saveFiles?.checked)));
+}
+window.addEventListener('beforeunload',event=>{
+    if(leaving || draftDisabled || (!dirty && !unsavedFiles()))return;
+    event.preventDefault();
+    event.returnValue=true;
+});
 function scheduleDraftSave(){
     if(restoringDraft||draftDisabled)return;
+    ++editVersion;
     dirty=true;
     if(partyVersion){
         draftStatus.textContent=copy.partyDirty;
@@ -155,6 +204,7 @@ function scheduleDraftSave(){
 async function saveDraft(){
     if(partyVersion||restoringDraft||draftDisabled||!dirty)return;
     const generation=epoch;
+    const editing=editVersion;
     const active=cards.filter(entry=>!entry.card.hidden);
     const value={
         version:2, savedAt:Date.now(), pending, saveFiles:saveFiles.checked,
@@ -166,8 +216,9 @@ async function saveDraft(){
         }))
     };
     const hasContent=Object.values(value.booking).some(text=>text!=='')||value.guests.some(guest=>Object.values(guest.fields).some(text=>text!=='')||guest.files.length>0);
-    if(!hasContent&&!pending){await deleteDraft();return;}
-    await writeDraft(value);
+    if(!hasContent&&!pending)await deleteDraft();
+    else await writeDraft(value);
+    if(!receiptOnly && generation===epoch && editing===editVersion)dirty=false;
     if(generation===epoch)draftStatus.textContent=invitationScope?'':(receiptOnly?copy.receiptOnly:copy.draftSaved);
 }
 async function restoreDraft(){
@@ -209,7 +260,7 @@ async function restoreDraft(){
 function makeCard(index,saved={}){
     const card=template.content.firstElementChild.cloneNode(true), fields={};
     const savedFiles=Number(saved.saved_files)||0;
-    if(partyVersion&&index&&matchMedia('(max-width: 700px)').matches)card.open=false;
+    if(partyVersion&&index&&mobile.matches)card.open=false;
     const docs=card.querySelector('.guest-documents'),file=docs.querySelector('input');
     const nationalityPicker=card.querySelector('.nationality-picker');
     card.querySelector('.guest-title').textContent=index ? copy.companion+' '+index : copy.representative;
@@ -315,7 +366,11 @@ if(partyVersion){
     }
 }
 syncGuests();
-saveFiles?.addEventListener('change',()=>{dirty=true;clearTimeout(draftTimer);saveSoon();});
+if(partyVersion&&mobile.matches){
+    const resume=cards.find(entry=>!entry.complete);
+    if(resume)for(const entry of cards)entry.card.open=entry===resume;
+}
+saveFiles?.addEventListener('change',()=>{++editVersion;dirty=true;clearTimeout(draftTimer);saveSoon();});
 form.addEventListener('input',scheduleDraftSave);
 form.addEventListener('change',scheduleDraftSave);
 window.addEventListener('hotel-uploads-updated',scheduleDraftSave);
@@ -478,13 +533,14 @@ for(const link of document.querySelectorAll('.guest-site .languages a')){
             return;
         }
         if(cards.some(entry=>!entry.uploads.ready())){showError(copy.pending);return;}
-        if((receiptOnly&&dirty || !saveFiles.checked&&uploadSummary().files.length) && !confirm(copy.switchWarning))return;
+        if((receiptOnly&&dirty || unsavedFiles()) && !confirm(copy.switchWarning))return;
         busy(true);
         clearTimeout(draftTimer);
         try{
             await saveDraft();
             dirty=false;
             remember();
+            leaving=true;
             location.assign(link.href);
         }catch(error){busy(false);showError(draftFailure(error));}
     });
@@ -495,7 +551,17 @@ if(partyVersion){
 }else{
     checkButton.addEventListener('click',checkReceipt);
     busy(true);
-    restoreDraft().finally(()=>busy(false));
+    restoreDraft().finally(()=>{
+        busy(false);
+        const local=document.getElementById('saveLocal');
+        if(!local || receiptOnly)return;
+        local.hidden=false;
+        local.addEventListener('click',async()=>{
+            clearTimeout(draftTimer);
+            await saveSoon();
+            draftStatus.scrollIntoView({block:'center'});
+        });
+    });
 }
 function resetError(){
     form.querySelector('.guest-error')?.remove();
@@ -529,12 +595,16 @@ function registrationData(){
     }
     return data;
 }
+async function postRegistration(data){
+    if(Number(data.get('upload_count')))return transferRegistration(form.action,data);
+    const response=await fetch(form.action,{method:'POST',body:data});
+    return {response,result:await response.json()};
+}
 async function postParty(data){
     let started=false;
     const post=async()=>{
         started=true;
-        const response=await fetch(form.action,{method:'POST',body:data});
-        return {response,result:await response.json()};
+        return postRegistration(data);
     };
     // Never queue a second submission or retry a request with an unknown outcome.
     try{
@@ -632,8 +702,7 @@ form.addEventListener('submit',async event=>{
     try{
         try{await saveDraft();}catch(error){showError(draftFailure(error));return;}
         checkButton.hidden=false;
-        const response=await fetch(form.action,{method:'POST',body:data});
-        const result=await response.json();
+        const {response,result}=await postRegistration(data);
         if(!response.ok||!result.ok){showError(result.error||copy.unconfirmed);return;}
         await received(result.reference,result.party);
     }catch{showError(copy.unconfirmed);}

@@ -19,6 +19,17 @@
 .party-form .shared-copy, .party-form .guest-documents { margin-block: 14px; }
 .party-form .saved-files { color: var(--green); font-weight: 600; }
 .party-form #duplicateWarning { background: #fff5e4; border-color: #f2d7a9; color: #774304; line-height: 1.5; }
+#transfer { grid-column:1 / -1; font-size:14px; color:var(--green); text-align:center; }
+#transfer progress { width:40%; vertical-align:middle; accent-color:var(--green); }
+@media(max-width:700px){
+    #registration:not(.party-form) .submit-bar {
+        position:sticky; bottom:0; z-index:2; display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+        gap:8px; padding:10px 0 calc(10px + env(safe-area-inset-bottom)); background:#f5f5f7;
+    }
+    #registration:not(.party-form) .submit-bar button { min-height:48px; padding:8px; font-size:15px; }
+    #registration :is(#transfer,#saveLocal[hidden]) + #submitButton { grid-column:1/-1; }
+    #registration :is(input,select,textarea,summary) { scroll-margin-bottom:110px; }
+}
 .party-form .submit-bar {
     position: sticky; bottom: 0; z-index: 2;
     display: grid; grid-template-columns: 1fr auto auto; gap: 10px;

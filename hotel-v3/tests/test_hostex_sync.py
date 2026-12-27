@@ -22,7 +22,12 @@ class Sync(test_guest.Site):
             file_put_contents('calls',json_encode([$method,$path,$params])."\\n",FILE_APPEND);
             $data=json_decode(file_get_contents('remote'),true);
             if(file_exists('offline'))throw new Exception('private error');
-            if(isset($params['start_check_in_date']) && !file_exists('near'))return ['reservations'=>[]];
+            if(file_exists('filter') && $path==='reservations') {
+                foreach(['check_in_date','check_out_date'] as $key) {
+                    if(isset($params['start_'.$key]) && ($data[1][$key]<$params['start_'.$key]
+                        || $data[1][$key]>$params['end_'.$key])) return ['reservations'=>[]];
+                }
+            } elseif(isset($params['start_check_in_date']) && !file_exists('near'))return ['reservations'=>[]];
             if(isset($params['start_check_out_date']) && file_exists('pages')) {
                 $offset=$params['offset'];
                 if($offset===100 && file_exists('throttle'))throw new RuntimeException('hostex_http_429');
@@ -341,6 +346,23 @@ class Sync(test_guest.Site):
         self.assertEqual(first[2]['start_check_in_date'], today.isoformat())
         self.assertEqual(first[2]['end_check_in_date'], (today+timedelta(days=6)).isoformat())
 
+    def test_arrival_horizon_long_stay(self):
+        from datetime import date, timedelta, timezone, datetime
+        today = datetime.now(timezone(timedelta(hours=9))).date()
+        horizon = date(today.year+1, today.month, 1)+timedelta(days=today.day-1)
+        (self.root/'filter').touch()
+        self.save(check_in_date=str(horizon), check_out_date=str(horizon+timedelta(days=410)))
+        self.assertEqual(self.worker()['succeeded'], 1)
+        initial = (self.root/'field').read_text()
+        (self.root/'field').unlink()
+        self.assertEqual(self.manual()['pending'], 0)
+        self.assertEqual((self.root/'field').read_text(), initial)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM invitations').fetchone(), (1,))
+        (self.root/'field').unlink()
+        self.save(check_in_date=str(horizon+timedelta(days=1)))
+        self.manual()
+        self.assertFalse((self.root/'field').exists())
+
     def test_window_coverage(self):
         from datetime import date, timedelta, timezone, datetime
         today = datetime.now(timezone(timedelta(hours=9))).date()
@@ -385,6 +407,30 @@ class Sync(test_guest.Site):
         self.assertFalse(self.worker()['scanning'])
         self.assertEqual(self.manual()['last_error'], '')
         self.assertEqual((self.root/'calls').read_text().count('PATCH'),1)
+
+    def test_target_retry_only_known_stay(self):
+        self.worker()
+        (self.root/'field').unlink()
+        log=self.root/'calls'
+        log.write_text('')
+        q=self.queue()
+        q.executescript("INSERT INTO jobs(stay,reservation,due,state,attempts) VALUES('Z','B',0,'failed',6);")
+        def retry(stay):
+            return subprocess.check_output(['php','-r',
+                "define('REG_API',true);require 'app.php';require 'integration.php';"
+                "require 'hostex.php';require 'hostex_sync.php';require 'hostex_panel.php';"
+                "$_POST['stay']=$argv[1];try { hostex_admin('hostex_retry');echo 'done'; }"
+                "catch(Throwable $e) { echo $e->getMessage(); }",stay],cwd=self.root,text=True)
+        self.assertEqual(retry('unknown'), 'hostex_unknown_stay')
+        self.assertEqual(log.read_text(),'')
+        (self.root/'stale').touch()
+        self.assertEqual(retry('A_1'),'hostex_verify')
+        (self.root/'stale').unlink()
+        self.assertEqual(retry('A_1'),'done')
+        self.assertTrue((self.root/'field').exists())
+        self.assertEqual(q.execute('SELECT stay,state,attempts FROM jobs').fetchall(), [('Z','failed',6)])
+        self.assertNotIn('start_check_',log.read_text())
+        self.assertNotIn('"reservation_code":"B"',log.read_text())
 
     def test_manual_retries_failed(self):
         (self.root/'offline').touch()

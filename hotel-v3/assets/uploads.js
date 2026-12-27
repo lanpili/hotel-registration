@@ -1,3 +1,31 @@
+// XHR exposes actual multipart bytes, including the form envelope. A full
+// meter means sent, not saved: only the signed endpoint can confirm that.
+function transferRegistration(url, data) {
+    const panel = document.getElementById('transfer');
+    const meter = panel.querySelector('progress');
+    const percent = panel.querySelector('.percent');
+    meter.removeAttribute('value');
+    percent.textContent = '';
+    panel.hidden = false;
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.upload.onprogress = event => {
+            if (!event.lengthComputable || !event.total) return;
+            meter.max = event.total;
+            meter.value = event.loaded;
+            percent.textContent = Math.floor(100 * event.loaded / event.total) + '%';
+        };
+        xhr.onerror = xhr.onabort = xhr.ontimeout = () => reject(new Error('Transfer failed'));
+        xhr.onload = () => {
+            if (!xhr.response) return reject(new Error('Missing receipt'));
+            resolve({response: {status: xhr.status, ok: xhr.status >= 200 && xhr.status < 300}, result: xhr.response});
+        };
+        xhr.open('POST', url);
+        xhr.responseType = 'json';
+        xhr.send(data);
+    }).finally(() => { panel.hidden = true; });
+}
+
 window.createHotelUploads = (input, previews, status, button = null) => {
     const feedback = document.getElementById('feedback');
     const imageLimit = uploadLimits.image;

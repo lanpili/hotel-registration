@@ -64,6 +64,12 @@ class Progress(test_guest.Site):
         self.assertEqual(order['custom_fields']['registration_status'],'complete')
         self.assertEqual(self.post(submitted)[0],200)
         self.assertEqual(len(self.log.read_text().splitlines()),1)
+        self.flags.write_text('{"progress":true,"tags":true}')
+        for count, label in [(3,'人数待核对'),(1,'登记完成'),(4,'人数待核对'),(1,'登记完成')]:
+            self.remote.write_text(json.dumps(dict(self.order(), number_of_guests=count, adults=5)))
+            self.assertEqual(self.scan()['pending'], 0)
+            self.assertEqual(self.order()['tags'], ['VIP',label])
+            self.assertEqual(self.order()['custom_fields']['registration_progress'],'1/1')
 
     def test_channel_replaces_count(self):
         self.worker()
@@ -177,6 +183,43 @@ class Progress(test_guest.Site):
         health = self.scan()
         self.assertEqual(health['scan_failures'], 0)
         self.assertEqual(health['pending'], 1)
+        self.assertFalse(self.log.exists())
+
+    def test_missing_link_repair_independent_of_progress_error(self):
+        self.worker()
+        self.book(4)  # invalid party projection; the link is still independently repairable
+        fields=self.order()['custom_fields']
+        link=fields.pop('registration_link')
+        self.remote.write_text(json.dumps(dict(self.order(),custom_fields=fields)))
+        self.log.unlink()
+        health=self.scan()
+        self.assertEqual(self.order()['custom_fields'], dict(fields, registration_link=link))
+        self.assertEqual(health['last_error'],'hostex_progress_conflict')
+        self.assertEqual(json.loads(self.log.read_text())[2],{'custom_fields':{'registration_link':link}})
+
+    def test_daily_audit_repairs_stale_positive_list(self):
+        self.flags.write_text('{}')
+        status=self.worker()
+        self.assertGreater(status.get('last_verified',0), 0)
+        order=self.order()
+        stub=self.root/'hostex.php'
+        stub.write_text(stub.read_text().replace("['reservations'=>[$r]]", "['reservations'=>[json_decode(file_get_contents('list'),true)]]"))
+        (self.root/'list').write_text(json.dumps(order))
+        self.remote.write_text(json.dumps(dict(order,custom_fields={'other':'keep'})))
+        self.log.unlink()
+        self.queue().executescript('UPDATE link_checks SET checked=0;')
+        self.assertEqual(self.scan()['pending'], 0)
+        self.assertEqual(self.order(),order)
+        self.assertEqual(len(self.log.read_text().splitlines()),1)
+
+    def test_rebuild_managed_without_progress(self):
+        self.flags.write_text('{}')
+        self.worker()
+        q=self.queue()
+        q.executescript('DELETE FROM managed;')
+        self.log.unlink()
+        self.scan()
+        self.assertEqual(q.execute('SELECT stay,reservation FROM managed').fetchall(), [('S','R')])
         self.assertFalse(self.log.exists())
 
     def test_default_off_and_cancel_only_revokes_link(self):

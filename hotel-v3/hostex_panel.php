@@ -21,7 +21,7 @@ function hostex_admin(string $action): void {
     unset($_SESSION['hx_error'],$_SESSION['hx_result']);
     try {
         hx_admin_action($action);
-        if (in_array($action,['hostex_progress','hostex_sync_now'],true)) $_SESSION['hx_result']=$action;
+        if (in_array($action,['hostex_progress','hostex_sync_now','hostex_retry'],true)) $_SESSION['hx_result']=$action;
     }
     catch (Throwable $e) {
         // Retain only fixed local messages, never the remote response or exception text.
@@ -32,6 +32,11 @@ function hostex_admin(string $action): void {
 
 function hx_admin_action(string $action): void {
     if (!in_array($_SERVER['HTTPS']??'',['on','1'],true)) throw new RuntimeException('hostex_https');
+    if ($action==='hostex_retry') {
+        if (!hx_code($_POST['stay']??null)) throw new RuntimeException('hostex_unknown_stay');
+        hx_run(1,false,true,false,$_POST['stay']);
+        return;
+    }
     if ($action==='hostex_sync_now') {
         if (!hx_config()['enabled']) throw new RuntimeException('hostex_disabled');
         hx_manual_sync();
@@ -136,8 +141,10 @@ function hx_failure(string $code): array {
         'hostex_http_404','http_404'=>['找不到资源 (404)，请核实房源和订单。','対象なし (404)。物件と予約を確認してください。','Not found (404). Verify the property and reservation.'],
         'hostex_http_429','http_429'=>['请求过于频繁 (429)，请稍后重试。','リクエスト過多 (429)。時間をおいて再試行してください。','Rate limited (429). Wait before retrying.'],
         'hostex_transport','hostex_http_0','http_0'=>['连接失败，请检查网络和 TLS。','接続失敗。ネットワークと TLS を確認してください。','Connection failed. Check network and TLS settings.'],
+        'hostex_unknown_stay'=>['请输入待处理、失败或有效绑定的住宿编号（stay_code）。首次导入请用立即同步。','処理待ち・失敗・連携中の stay_code を入力してください。初回は今すぐ同期を使用してください。','Enter a pending, failed or actively linked stay_code. Use Sync now for initial discovery.'],
         'hostex_missing'=>['未找到订单，请确认订单编号及状态。','予約が見つかりません。予約番号と状態を確認してください。','Hostex reservation not found. Check the reservation code and status.'],
-        'hostex_verify'=>['写入验证失败，请检查自定义字段和写入权限。','書き込み確認に失敗しました。カスタム項目と書き込み権限を確認してください。','Field write verification failed. Check custom fields and write access.'],
+        'hostex_progress_conflict'=>['链接已核对。请检查已提交名簿和订单人数后单笔重试。','リンク確認済み。提出済み名簿と予約人数を確認し、1件再試行してください。','Link checked. Compare the submitted roster with the booked count, then retry the stay.'],
+        'hostex_verify'=>['写入验证失败，请检查自定义字段和标签的读写权限，再单笔重试。','書き込み確認に失敗しました。カスタム項目とタグの読み書き権限を確認し、1件再試行してください。','Hostex write verification failed. Check custom field and tag permissions, then retry the stay.'],
         'hostex_job'=>['订单同步失败，请检查映射、日期和人数。','予約同期失敗。物件の対応、日付、人数を確認してください。','Reservation sync failed. Check mappings, dates and guest count.'],
         'hostex_scan'=>['核对失败，请测试连接并确认订单读取权限。','照合失敗。接続をテストし、予約の読み取り権限を確認してください。','Reservation scan failed. Test connectivity and check reservation read access.'],
         'hostex_api'=>['API 请求失败，请检查令牌权限后重试。','API エラー。トークンの権限を確認して再試行してください。','API request failed. Check token permissions and retry.'],
@@ -193,13 +200,18 @@ function hostex_panel(): void {
     <h4><?= $tr('登记进度（可选）','登録状況（任意）','Registration progress (optional)') ?></h4>
     <label class="hx-option"><input type="checkbox" role="switch" name="progress" value="1" <?= $c['progress']?'checked':'' ?>> <?= $tr('回写进度到 Hostex 自定义字段','進捗を Hostex のカスタム項目に書き戻す','Write progress to Hostex custom fields') ?></label>
     <label class="hx-option"><input type="checkbox" role="switch" name="tags" value="1" <?= $c['tags']?'checked':'' ?>> <?= $tr('同步订单标签（需启用进度回写）','予約タグも同期する（進捗の書き戻しが必要）','Sync reservation tags (requires progress writeback)') ?></label>
-    <p class="help"><?= $tr('标签同步需添加和删除权限。以下名称仅供系统使用：','タグ同期には追加・削除権限が必要です。次の名前はシステム専用です：','Tag sync requires permission to add and remove tags. Reserve these names for this system:') ?> 未登记 · 部分登记 · 登记完成<br>
+    <p class="help"><?= $tr('标签同步需添加和删除权限。以下名称仅供系统使用：','タグ同期には追加・削除権限が必要です。次の名前はシステム専用です：','Tag sync requires permission to add and remove tags. Reserve these names for this system:') ?> 未登记 · 部分登记 · 人数待核对 · 登记完成<br>
+    <?= $tr('代表提交人数与订单总人数不一致或分批登记超员时，标签为「人数待核对」。人数一致后恢复「登记完成」，不会修改订单。','代表者の提出人数が予約人数と異なる場合や分割登録が定員を超える場合は「人数待核对」、一致すると「登记完成」に戻ります。予約は変更しません。','A submitted party size mismatch or an overfull split roster gets 人数待核对. Matching counts restore 登记完成. No booking counts are changed.') ?><br>
     <?= $tr('关闭后不会清除 Hostex 中已有的进度字段值或标签。','無効にしても Hostex の既存の進捗値やタグは削除されません。','Turning these options off leaves existing progress values and tags in Hostex.') ?></p>
     <button data-busy="<?= $tr('保存中…','保存中…','Saving…') ?>" name="action" value="hostex_progress"><?= $tr('保存设置','設定を保存','Save settings') ?></button></form>
     <div class="hx-sync">
     <h4><?= $tr('订单同步','予約の同期','Reservation sync') ?></h4>
     <?= $form ?><button class="secondary" data-busy="<?= $tr('同步中…','同期中…','Syncing…') ?>" name="action" value="hostex_sync_now"><?= $tr('立即同步','今すぐ同期','Sync now') ?></button></form></div>
     <p class="help"><?= $tr('按已保存的设置执行一轮同步，可能写入 Hostex。','保存済みの設定で1回同期します。Hostex に書き込む場合があります。','Runs one cycle using saved settings. This may write to Hostex.') ?></p>
+    <?= $form ?><label><?= $tr('仅重试一笔已关联或排队的住宿','連携済みまたは処理待ちの1滞在だけ再試行','Retry one linked or queued stay') ?> · stay_code
+    <input type="text" name="stay" required maxlength="128" autocomplete="off"></label>
+    <button class="secondary" name="action" value="hostex_retry"><?= $tr('单笔重试','1件再試行','Retry stay') ?></button></form>
+    <p class="help"><?= $tr('每日核对未来一年内入住的订单（含跨年和长期住宿），自动补写缺失的登记链接。','今後1年以内に到着する予約を毎日照合し、年越し・長期滞在を含め登録リンクの欠落を補います。','Daily checks repair missing links for arrivals over the next year, including long stays and checkouts beyond the year.') ?></p>
     <?php try {
         $health=hx_health();
         $worker=(int)($health['last_worker']??0);
@@ -216,6 +228,7 @@ function hostex_panel(): void {
     <?= $tr('下次全量核对','次回の全件照合','Next full scan') ?>: <?= $stamp($health['next_full']??0) ?><br>
     <?= $tr('下次重试','次回の再試行','Next retry') ?>: <?= $stamp($health['next_retry']??0) ?><br>
     <?= $tr('以上为计划时间，到期后由定时任务处理。','予定時刻以降に定期処理が実行します。','Scheduled times indicate when work is due, not when the worker will run.') ?><br>
+    <?= $tr('上次单笔有效链接核验（非全部订单）','有効なリンクの最終確認（1件）','Latest active link verified (one stay, not full coverage)') ?>: <?= $stamp($health['last_verified']??0) ?><br>
     <?= $tr('上次任务成功','前回のタスク成功','Last successful job') ?>: <?= $stamp($health['last_success']) ?><br>
     <?= $tr('上次 Webhook','最終 Webhook','Last webhook') ?>: <?= $stamp($health['last_webhook']) ?></p>
     <?php if (!empty($health['last_error'])): ?>
@@ -254,7 +267,7 @@ function hostex_panel(): void {
     <button type="button" class="secondary hx-copy-variable" data-copy="variable"><?= $tr('复制变量','変数をコピー','Copy variable') ?></button> <span role="status"></span>
     <label><?= $tr('入住消息示例','チェックイン案内例','Check-in message example') ?><textarea class="hx-message" readonly rows="5"><?= $tr('您好！请所有入住人通过以下专属链接登记，可分次填写。请仅与本次同行人分享。','ご宿泊の皆様は次の専用リンクからご登録ください。別々に登録できます。リンクは今回の同行者だけに共有してください。','Please register everyone staying with us using the link below. You can register separately. Share this private link only with your party.') ?>&#10;{{cf.registration_link}}</textarea></label>
     <button type="button" class="secondary hx-copy-message" data-copy="message"><?= $tr('复制消息模板','案内文をコピー','Copy message template') ?></button> <span role="status"></span>
-    <p><?= $tr('每次住宿共用一个链接，可分批登记，同行人无法查看他人已交资料。预填日期可改，不改变订单。改期后重新同步并核对日期；取消同步后链接失效。有效期至订单退房日日本时间 11:00。','1滞在につき1リンクで分割登録でき、他の方の提出内容は見られません。入力済みの日付を編集しても予約は変わりません。日程変更後は再同期して日付を確認してください。キャンセル同期後は無効となり、通常は予約上の退去日 11:00（日本時間）に失効します。','One private link per stay allows separate submissions without exposing others’ submitted details. Editing prefilled dates does not change the booking. After rescheduling, sync and recheck dates. Cancellation invalidates the link on sync. It expires at 11:00 JST on the booked checkout day.') ?></p>
+    <p><?= $tr('每次住宿一个私密链接。代表模式下仅交给代表，持链接可续填草稿；正式提交后锁定，进度 n/n 表示已提交人数，不代表与订单一致。旧分批模式保留。预填日期可改，不改变订单。改期后重新同步并核对日期；取消同步后链接失效。有效期至订单退房日日本时间 11:00。','1滞在につき1リンクです。下書きを再開できるため、代表者方式では代表者だけに渡してください。提出後はロックされ、n/n は提出人数であり予約人数との一致を示しません。従来の分割方式は維持されます。入力済みの日付を編集しても予約は変わりません。日程変更後は再同期して日付を確認してください。キャンセル同期後は無効となり、通常は予約上の退去日 11:00（日本時間）に失効します。','Share each private stay link only with the representative in party mode. The link restores drafts and locks on submission. Filed progress n/n does not imply a booking count match. Legacy split stays remain separate. Editing prefilled dates does not change the booking. After rescheduling, sync and recheck dates. Cancellation invalidates the link on sync. It expires at 11:00 JST on the booked checkout day.') ?></p>
     <p><?= $tr('先在「虚拟订单测试」沙盒用假资料练习分批登记、改期和取消。沙盒不连接 Hostex，不能验证消息替换。下列三个变量需开启进度回写。','まず「仮想予約テスト」のサンドボックスで架空の情報を使い、分割登録・日程変更・取消を試します。Hostex には接続せず、変数の置換は確認できません。以下の3変数には進捗の書き戻しが必要です。','Practice split registration, rescheduling and cancellation with fictitious data in the Virtual orders sandbox. It does not contact Hostex or test substitution. The following three variables require progress writeback.') ?></p>
     <label><?= $tr('未登记 / 部分登记 / 登记完成','未登録 / 一部登録 / 登録完了','Not started / Some registered / All registered') ?> · pending / partial / complete<input type="text" readonly value="{{cf.registration_status}}"></label>
     <label><?= $tr('已登记人数 / 总人数','登録人数 / 総人数','Registered / total guests') ?> · n/N<input type="text" readonly value="{{cf.registration_progress}}"></label>

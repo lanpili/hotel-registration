@@ -40,7 +40,12 @@ function guest_messages(): array {
         'reselect' => ['证件未暂存，请为该住客重新选择 {count} 份文件。','旅券の写しは保存されていません。この方のファイルを再度 {count} 件選択してください。','Documents were not saved. Please reselect {count} file(s) for this guest.'],
         'conflict' => ['酒店已收到原登记，本次修改未保存。如需更正，请联系酒店。','元の登録は受け付けました。今回の変更は保存されていません。訂正は宿泊施設にご連絡ください。','The original registration was received. Your changes were not saved. Contact the hotel for corrections.'],
     ];
-    return array_map(static fn($row)=>guest_text(...$row),$messages);
+    global $lang;
+    $index=match($lang){'zh'=>0,'zh-TW'=>1,'ja'=>2,'ko'=>3,default=>4};
+    return array_map(static fn($row)=>guest_text(...$row),$messages)+[
+        'transfer'=>['正在上传','正在上傳','アップロード中','업로드 중','Uploading'][$index],
+        'saveLocal'=>['暂存到本机','暫存到本機','端末に保存','기기에 저장','Save on device'][$index],
+    ];
 }
 
 function party_guest_messages(): array {

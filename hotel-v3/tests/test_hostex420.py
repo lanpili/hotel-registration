@@ -72,7 +72,8 @@ class HostexReconciliation(unittest.TestCase):
 
     def test_legacy_shrink_below_receipts_blocks_stale_form_and_preserves_everyone(self):
         self.legacy()
-        self.change(number_of_guests=1)
+        self.site.flags.write_text('{"progress":true,"tags":true}')
+        self.change(number_of_guests=1,tags=['VIP','部分登记','未登记','登记完成'])
         status = self.site.scan()
         self.assertEqual(self.db.execute('SELECT guest_count, revision FROM invitations').fetchone(), (1, 2))
         self.assertEqual((status['pending'], status['failed']), (0, 0))
@@ -80,14 +81,17 @@ class HostexReconciliation(unittest.TestCase):
         with urlopen(self.url, timeout=3) as page:
             self.assertNotIn('id="registration"', page.read().decode())
         fields = self.site.order()['custom_fields']
+        self.assertEqual(self.site.order()['tags'], ['VIP','人数待核对'])
         self.assertEqual(fields['registration_progress'], '2/1')
         self.assertEqual(fields['registration_status'], 'partial')
         self.assertEqual(fields['registration_remaining'], '0')
         self.change(number_of_guests=2)
         self.site.scan()
         self.assertEqual(self.site.order()['custom_fields']['registration_progress'], '2/2')
+        self.assertEqual(self.site.order()['tags'], ['VIP','登记完成'])
         self.change(number_of_guests=3)
         self.site.scan()
+        self.assertEqual(self.site.order()['tags'], ['VIP','部分登记'])
         with urlopen(self.url, timeout=3) as page:
             self.assertIn('id="registration"', page.read().decode())
         self.assertEqual(self.db.execute('SELECT guest_count FROM bookings').fetchall(), [(2,)])

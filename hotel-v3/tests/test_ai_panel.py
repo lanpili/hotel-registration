@@ -26,6 +26,9 @@ class Panel(unittest.TestCase):
                 self.assertIn(word,page)
             brief=html.unescape(page.split('id="ai-brief"',1)[1].split('>',1)[1].split('</textarea>',1)[0])
             self.assertIn('number_of_guests',brief)
+            for word in ['4.2.1','count-sync','site_pending','number_of_adults','number_of_children','number_of_infants','2/2','4/4','人数待核对']:
+                self.assertIn(word,brief)
+            self.assertIn({'zh':'只修改总人数','ja':'合計人数のみ','en':'total only'}[lang],brief)
             self.assertIn({'zh':'代表者','ja':'代表者','en':'representative'}[lang],brief)
             for word in [warning,'Hostex API','100','7','{{cf.registration_link}}','message_created','reservation_updated','429','503','registration_status','registration_progress','registration_remaining','15','floor','high','timestamp','304','conversation_id','message_id','stay_code','reservation_code','property_id','partial','{"url":"https://site.invalid/hotel/'+marker+'"}']:
                 self.assertIn(word,brief)
@@ -91,3 +94,21 @@ class Panel(unittest.TestCase):
                 flag=self.site/'testcalled'
                 self.assertEqual(flag.exists(),expected)
                 flag.unlink(missing_ok=True)
+    def test_copy_real_button(self):
+        import test_desk_420
+        if not test_desk_420.sync_playwright:self.skipTest('Chromium')
+        setup="require 'app.php';require_once 'relay.php';"
+        marker='events-'+'e'*48+'.txt'
+        self.php(setup+"hx_store(['enabled'=>true,'base_url'=>'https://site.invalid/hotel/']+hx_config());"
+                 +"relay_db(true)->exec(\"UPDATE state SET marker='"+marker+"'\");")
+        p=test_desk_420.Desk420.browser_page(self)
+        p.context.grant_permissions(['clipboard-read','clipboard-write'],origin=self.url.rstrip('/'))
+        for lang in ('zh','ja','en'):
+            html_page=self.get('view=integration&lang='+lang)
+            p.route(self.url+'render-'+lang,lambda route:route.fulfill(content_type='text/html; charset=utf-8',body=html_page))
+            p.goto(self.url+'render-'+lang)
+            p.locator('#ai-copy').evaluate("el=>{for(let a=el;a;a=a.parentElement)if(a.tagName==='DETAILS')a.open=true}")
+            p.bring_to_front();p.click('#ai-copy');p.wait_for_function("document.querySelector('#ai-copied').textContent.length>0")
+            clip=p.evaluate('navigator.clipboard.readText()')
+            self.assertEqual(clip,p.input_value('#ai-brief'))
+            for word in (marker,'4.2.1','site_pending','count-sync'):self.assertIn(word,clip)

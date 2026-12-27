@@ -176,19 +176,33 @@ class Backup(unittest.TestCase):
         self.assertIsNone(self.db.execute("SELECT value FROM settings WHERE key='auto_backup_last_period'").fetchone())
         self.assertEqual(list(folder.glob('auto-*.zip')),[initial])
 
+    def legacy_hbk(self, path, password):
+        # Historical v1 writer lives ONLY in tests, independent of the production reader.
+        return pathlib.Path(self.php('$path='+json.dumps(str(path))+';$password='+json.dumps(password)+";"+r"""
+            $salt=random_bytes(16);
+            $key=sodium_crypto_pwhash(32,$password,$salt,2,67108864,SODIUM_CRYPTO_PWHASH_ALG_ARGON2ID13);
+            [$state,$header]=sodium_crypto_secretstream_xchacha20poly1305_init_push($key);
+            $magic="HOTELV3\x01";
+            $output=backup_temp();file_put_contents($output,$magic.$salt.$header);
+            $raw=file_get_contents($path);
+            foreach(str_split($raw,1048576) as $i=>$frame){
+                $tag=(($i+1)*1048576>=strlen($raw))?3:0;
+                file_put_contents($output,sodium_crypto_secretstream_xchacha20poly1305_push($state,$frame,$magic,$tag),FILE_APPEND);
+            }
+            echo $output;
+        """))
+
     def test_authenticated_envelope(self):
         if not self.php('echo (int)extension_loaded("sodium");')=='1':
             self.skipTest('Optional PHP Sodium extension not installed')
         self.document(2*M)
         self.file.write_bytes(os.urandom(2*M))
         path = self.make()
-        code = 'echo backup_crypt('+json.dumps(path)+',"long passphrase 1",false);'
-        encrypted = pathlib.Path(self.php(code))
+        encrypted = self.legacy_hbk(path,'long passphrase 1')
         data = encrypted.read_bytes()
         self.assertNotIn(b'hotel.sqlite',data)
-        self.assertNotEqual(data,pathlib.Path(self.php(code)).read_bytes())
         def unlock(password):
-            return self.php('try{echo backup_crypt('+json.dumps(str(encrypted))+','+json.dumps(password)+',true);}'
+            return self.php('try{echo backup_decrypt('+json.dumps(str(encrypted))+','+json.dumps(password)+');}'
                             'catch(RuntimeException $e){echo "invalid";}')
         self.assertEqual(pathlib.Path(unlock('long passphrase 1')).read_bytes(),pathlib.Path(path).read_bytes())
         existing = list(self.private.glob('bk-*'))
@@ -234,7 +248,7 @@ class Backup(unittest.TestCase):
             return subprocess.check_output(args,input=data)
         return request
 
-    def test_http_split_encrypted_download_and_chunked_restore(self):
+    def test_http_legacy_split_encrypted_chunked_restore(self):
         if self.php('echo (int)extension_loaded("sodium");')!='1':
             self.skipTest('Optional PHP Sodium extension not installed')
         self.document(2*M)
@@ -243,15 +257,8 @@ class Backup(unittest.TestCase):
         req = self.server()
         self.assertIn(b'backup_extra_create',req())
         password = 'test passphrase 9'
-        req('create',volume=1,encrypt=1,passphrase=password,repeat=password)
-        page = req()
-        self.assertNotIn(password.encode(),page)
-        key = re.search(rb'name="id" value="([a-f0-9]{32})"',page)[1].decode()
-        parts = [req('part',id=key,index=i) for i in range(1,4)]
-        self.assertEqual(list(map(len,parts[:2])), [M,M])
-        data = b''.join(parts)
+        data = self.legacy_hbk(self.make(),password).read_bytes()
         digest = hashlib.sha256(data).hexdigest()
-        self.assertIn(digest.encode(),page)
         self.assertNotIn(raw[:32],data)
         self.db.executescript("DELETE FROM files; UPDATE settings SET value='changed';")
         self.file.unlink()
@@ -285,6 +292,11 @@ class Backup(unittest.TestCase):
         self.document(2*M)
         self.file.write_bytes(os.urandom(2*M))
         self.server()
+        if self.php('echo (int)extension_loaded("sodium");')=='1':
+            data=self.legacy_hbk(self.make(),'archived passphrase').read_bytes()
+            digest=hashlib.sha256(data).hexdigest()
+            for i in range(3):
+                (self.root/f'hotel-{digest}.hbk.{i+1:04d}-of-0003').write_bytes(data[i*M:(i+1)*M])
         script = r"""
         const {chromium}=require('playwright-core'),fs=require('fs');
         (async()=>{
@@ -295,7 +307,7 @@ class Backup(unittest.TestCase):
             const url=process.argv[2];
             await page.context().addCookies([{name:'hotel_v3',value:process.argv[3],url}]);
             await page.goto(url+'/admin.php?view=backup&lang=en');
-            await page.selectOption('[name=encrypt]','0');
+            if(await page.locator('[name=encrypt],[name=repeat]').count())throw Error('legacy writer');
             await page.selectOption('[name=volume]','1');
             await page.locator('button',{hasText:'Create backup'}).click();
             const paths=[];
@@ -309,11 +321,53 @@ class Backup(unittest.TestCase):
             await page.setInputFiles('#backup-upload input[type=file]',paths);
             await page.click('#backup-upload button');
             await page.locator('h3',{hasText:'Checked, not yet restored'}).waitFor();
+            const legacy=fs.readdirSync('.').filter(n=>n.includes('.hbk.')).reverse();
+            if(legacy.length){
+              await page.setInputFiles('#backup-upload input[type=file]',legacy);
+              await page.click('#backup-upload summary');
+              await page.fill('#backup-upload input[name=passphrase]','archived passphrase');
+              await page.click('#backup-upload button');
+              await page.fill('#backup-transfer input[name=passphrase]','archived passphrase');
+              await page.check('#backup-transfer input[name=confirm]');
+              await Promise.all([page.waitForURL('**/admin.php'),page.click('#backup-transfer button.danger')]);
+            }
           } finally {await browser.close()}
         })().catch(e=>{console.error(e);process.exitCode=1});
         """
         result = subprocess.run(['node','-',self.url,self.sid],cwd=self.root,input=script,text=True,capture_output=True,timeout=30)
         self.assertEqual(result.returncode,0,result.stderr)
+
+    def test_restore_refuses_active_destination_sync(self):
+        archive=self.make()
+        self.db.executescript("UPDATE settings SET value='Local';")
+        with tempfile.TemporaryDirectory() as secrets:
+            setup='putenv('+json.dumps('ARASHI_SECRET_DIR='+secrets)+');require_once "integration.php";require_once "hostex.php";'
+            result=self.php(setup+'hx_store(["enabled"=>true,"token"=>"synthetic"]);'
+                            'try{backup_restore_path('+json.dumps(archive)+');echo "ok";}catch(Throwable $e){echo $e->getMessage();}')
+            self.assertIn('Hostex',result)
+            self.assertEqual(self.php('echo setting("system_name");'),'Local')
+
+    def test_manual_history_delete_confirmation_and_preview(self):
+        self.document(4)
+        req=self.server()
+        self.assertNotIn(b'name="encrypt"',req())
+        req('now')
+        archive,=(self.private/'backups').glob('manual-*.zip')
+        self.assertTrue(zipfile.is_zipfile(archive))
+        self.assertEqual(req('saved_download',saved=archive.name),archive.read_bytes())
+        req('saved_check',saved=archive.name)
+        page=req()
+        with zipfile.ZipFile(archive) as z:
+            manifest=json.loads(z.read('manifest.json'))
+        for expected in ('Hotels: 1','Records: 1','Documents: 1',manifest['created_at'],manifest['app_version'],'Verified'):
+            self.assertIn(expected.encode(),page)
+        req('saved_delete',saved=archive.name)
+        req('saved_delete',saved='../hotel.sqlite',confirm_delete='1')
+        self.assertTrue(archive.exists())
+        self.assertTrue((self.private/'hotel.sqlite').exists())
+        req('saved_delete',saved=archive.name,confirm_delete='1')
+        self.assertFalse(archive.exists())
+        self.assertNotIn(archive.name.encode(),req())
 
     def test_pre_restore_zip_can_be_downloaded_and_restored_from_server(self):
         archive = self.make()
@@ -404,7 +458,7 @@ class Backup(unittest.TestCase):
 
     def test_real_single_download_no_silent_downgrade(self):
         req = self.server()
-        plain = req('create',volume=0,encrypt=0)
+        plain = req('create',volume=0)
         self.assertEqual(plain[:2],b'PK')
         password = 'a temporary password'
         mismatch = req('create',volume=0,encrypt=1,passphrase=password,repeat='other')
@@ -412,7 +466,7 @@ class Backup(unittest.TestCase):
         self.assertNotEqual(mismatch[:2],b'PK')
         if self.php('echo (int)extension_loaded("sodium");')=='1':
             encrypted = req('create',volume=0,encrypt=1,passphrase=password,repeat=password)
-            self.assertTrue(encrypted.startswith(b'HOTELV3'))
+            self.assertFalse(encrypted.startswith((b'HOTELV3',b'PK')))
         self.assertFalse(list(self.private.glob('bk-*')))
         self.assertFalse(list(self.private.glob('transfer-*')))
         self.db.executescript("UPDATE settings SET value='Changed';")
@@ -420,7 +474,8 @@ class Backup(unittest.TestCase):
             '-F','action=restore_backup','-F','csrf=test','-F','backup=@-;filename=demo.zip',
             self.url+'/admin.php?view=backup'],input=plain)
         self.assertEqual(response,b'')
-        self.assertEqual(self.db.execute("SELECT value FROM settings WHERE key='system_name'").fetchone(),('Original',))
+        self.assertEqual(self.db.execute("SELECT value FROM settings WHERE key='system_name'").fetchone(),('Changed',))
+        self.assertIn(b'backup_extra_restore',req())
 
     def test_zip_directory_exact_expansion_limit(self):
         # Real highly compressible ZIP, no 512 MiB RAM allocation or extraction.

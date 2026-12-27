@@ -79,7 +79,7 @@ function hx_request(string $token,string $method,string $path,array $params=[]):
     $stay='~\Areservations/(?:[a-zA-Z0-9_-]|%3A)(?:[a-zA-Z0-9_.-]|%3A){0,127}/';
     $field=preg_match($stay.'custom_fields\z~',$path);
     $tag=preg_match($stay.'tags\z~',$path) && array_keys($params)===['tag_name']
-        && in_array($params['tag_name'],['未登记','部分登记','登记完成'],true);
+        && in_array($params['tag_name'],['未登记','部分登记','人数待核对','登记完成'],true);
     $allowed=match ($method) {
         'GET'=>$field || in_array($path,['properties','reservations','webhooks'],true),
         'POST'=>$tag || $path==='webhooks',

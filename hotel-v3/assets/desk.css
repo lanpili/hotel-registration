@@ -68,3 +68,9 @@ nav.toolbar.admin-toolbar{display:flex;align-items:stretch;gap:4px;background:#f
  #module-hostex button+button{margin-top:10px}
  #module-hostex .hx-panel ol{padding-left:20px}
 }
+.party-revision{padding:8px 0;overflow-wrap:anywhere;border-bottom:1px solid #dae1e8}
+.back-office table.party-changes{table-layout:fixed;width:100%;min-width:0;margin:10px 0;font-size:.85rem}
+.back-office .party-changes :is(th,td){padding:6px;white-space:normal;overflow-wrap:anywhere;vertical-align:top}
+.party-changes td:last-child{background:#e6f7ef;color:#15583a}
+.record .desk-warning{border-left:3px solid #ba5700;padding:8px;background:#fff4e3;color:#7d3800}
+@media(max-width:540px){.back-office .record .actions{display:flex;flex-wrap:wrap;gap:8px}.back-office .record .actions :is(a,button){min-height:44px;margin:0}.back-office .record form.inline{margin:4px 0;max-width:100%}.back-office .record form.inline button{white-space:normal;min-height:44px}}

@@ -18,6 +18,10 @@ function hx_queue(): SQLite3 {
         CREATE INDEX IF NOT EXISTS jobs_due ON jobs(state,due);
         CREATE TABLE IF NOT EXISTS managed (stay TEXT PRIMARY KEY, reservation TEXT NOT NULL,
             hotel INTEGER NOT NULL, expires INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS link_checks(stay TEXT PRIMARY KEY, checked INTEGER NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS link_checks_cleanup AFTER DELETE ON managed BEGIN
+            DELETE FROM link_checks WHERE stay=OLD.stay;
+        END;
         CREATE TABLE IF NOT EXISTS scan (id INTEGER PRIMARY KEY, offset INTEGER DEFAULT 0,
             due INTEGER DEFAULT 0, failures INTEGER DEFAULT 0, last_scan INTEGER DEFAULT 0,
             last_success INTEGER DEFAULT 0);
@@ -25,6 +29,8 @@ function hx_queue(): SQLite3 {
         CREATE TABLE IF NOT EXISTS scan_progress (id INTEGER PRIMARY KEY, first_day TEXT DEFAULT '',
             horizon TEXT DEFAULT '', succeeded INTEGER DEFAULT 0, scan_error TEXT DEFAULT '', job_error TEXT DEFAULT '');
         INSERT OR IGNORE INTO scan_progress(id) VALUES(1);
+        CREATE TABLE IF NOT EXISTS scan_phase(id INTEGER PRIMARY KEY, arrival INTEGER DEFAULT 0, origin TEXT DEFAULT '');
+        INSERT OR IGNORE INTO scan_phase(id) VALUES(1);
         CREATE TABLE IF NOT EXISTS near_scan(id INTEGER PRIMARY KEY, first_day TEXT DEFAULT '',
             offset INTEGER DEFAULT 0, due INTEGER DEFAULT 0, failures INTEGER DEFAULT 0,
             last_near INTEGER DEFAULT 0, near_error TEXT DEFAULT '');
@@ -189,7 +195,10 @@ function hx_progress_enabled(array $config): bool {
 
 function hx_progress_fields(int $id, int $count): ?array {
     $n = invitation_progress($id);
-    $count = party_progress_total($id,$count);
+    // A later booking increase does not undo a filed representative roster.
+    $form = $n && function_exists('party_form') ? party_form($id) : null;
+    $count = $form && $form['submitted_total']===$n && party_booking($form)
+        ? $n : party_progress_total($id,$count);
     // A legacy overage is a review case, not a completed party. Keep both
     // numbers visible; never publish negative places or discard a registrant.
     if ($n>$count && rows('SELECT party_mode FROM invitations WHERE id=:id',compact('id'))[0]['party_mode']) return null;
@@ -199,18 +208,27 @@ function hx_progress_fields(int $id, int $count): ?array {
 }
 
 function hx_needs_progress(array $config, array $order, array $old, int $previous): bool {
+    if ($previous!==$old['hotel_id']) return true; // Restore missing queue bindings even in link-only mode.
     if (!hx_progress_enabled($config) || invitation_checkout($old['departure'])<=time()) return false;
-    if ($previous!==$old['hotel_id']) return true;
     $fields = hx_progress_fields($old['id'],$old['guest_count']);
     if ($fields===null) return true; // Let the job handle capacity conflicts, not the whole page.
     foreach ($fields as $key=>$value) {
         if (($order['custom_fields'][$key]??null)!==$value) return true;
     }
-    return ($config['tags']??false)===true && (bool)hx_tag_changes($order,$fields['registration_status']);
+    return ($config['tags']??false)===true && (bool)hx_tag_changes($order,hx_tag_status($order,$fields));
+}
+
+function hx_tag_status(array $order, array $fields): string {
+    $n = (int)$fields['registration_progress'];
+    $booked = $order['number_of_guests'];
+    // A split registration below capacity is still in progress. A filed party
+    // can be complete on the site while its size differs from the booking.
+    if ($n>$booked || ($fields['registration_status']==='complete' && $n!==$booked)) return 'review';
+    return $fields['registration_status'];
 }
 
 function hx_tag_changes(array $order, string $status): array {
-    $labels = ['pending'=>'未登记','partial'=>'部分登记','complete'=>'登记完成'];
+    $labels = ['pending'=>'未登记','partial'=>'部分登记','review'=>'人数待核对','complete'=>'登记完成'];
     $tags = [];
     foreach ($order['tags']??[] as $tag) {
         $name = is_string($tag) ? $tag : ($tag['tag_name']??$tag['name']??null);
@@ -273,10 +291,12 @@ function hx_sync_job(array $job, array $config): void {
     // Never clear an unrelated link, even if the list view still shows ours.
     if ($retire && $current!==$link) return;
     $target = ['registration_link'=>$retire ? null : $link];
+    $progress = [];
     if (!$retire && hx_progress_enabled($config)) {
         $id = rows("SELECT id FROM invitations WHERE hotel_id=:hotel AND source='hostex' AND order_id=:stay",
             compact('hotel','stay'))[0]['id'];
-        $target += hx_progress_fields($id,$order['number_of_guests']) ?? throw new RuntimeException();
+        $progress = hx_progress_fields($id,$order['number_of_guests']);
+        $target += $progress ?? [];
     }
     $changes = array_filter($target,static fn($v,$k)=>($data['custom_fields'][$k]??null)!==$v,ARRAY_FILTER_USE_BOTH);
     if ($changes) {
@@ -287,8 +307,13 @@ function hx_sync_job(array $job, array $config): void {
             if (($verified['custom_fields'][$key]??null)!==$value) throw new RuntimeException('hostex_verify');
         }
     }
+    // Only an exact stay-field read, not a list projection or a successful
+    // webhook handoff, proves the link was present.
+    if (!$retire) hx_exec('INSERT OR REPLACE INTO link_checks VALUES(:stay,:now)',
+        ['stay'=>$stay,'now'=>time()]);
+    if ($progress===null) throw new RuntimeException('hostex_progress_conflict');
     if (isset($target['registration_status']) && ($config['tags']??false)===true) {
-        $status = $target['registration_status'];
+        $status = hx_tag_status($order,$target);
         $updates = hx_tag_changes($order,$status);
         foreach ($updates as $method=>$names) {
             foreach ($names as $name) hx_api($method,'reservations/'.rawurlencode($stay).'/tags',['tag_name'=>$name]);
@@ -299,7 +324,7 @@ function hx_sync_job(array $job, array $config): void {
 
 function hx_reason(Throwable $e, string $fallback): string {
     $code = $e->getMessage();
-    return preg_match('/^hostex_(?:http_(?:0|[1-5][0-9]{2})|transport|api|response|request|missing|verify)$/D',$code)
+    return preg_match('/^hostex_(?:http_(?:0|[1-5][0-9]{2})|transport|api|response|request|missing|progress_conflict|verify)$/D',$code)
         ? $code : $fallback;
 }
 
@@ -329,9 +354,12 @@ function hx_drain_dirty(): void {
     }
 }
 
-function hx_run(int $limit, bool $scan=false, bool $manual=false, bool $urgentOnly=false): void {
+function hx_run(int $limit, bool $scan=false, bool $manual=false, bool $urgentOnly=false, ?string $retryStay=null): void {
     $config = hx_config();
-    if (empty($config['enabled'])) return;
+    if (empty($config['enabled']) || !empty($config['direct'])) {
+        if ($retryStay!==null) throw new RuntimeException('hostex_disabled');
+        return;
+    }
     $lock = fopen(PRIVATE_DIR.'/hostex.lock','c');
     if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) {
         if ($manual) throw new RuntimeException('hostex_busy');
@@ -345,6 +373,10 @@ function hx_run(int $limit, bool $scan=false, bool $manual=false, bool $urgentOn
             return;
         }
         $q = hx_queue();
+        if ($retryStay!==null) {
+            hx_retry_known($retryStay,$config);
+            return;
+        }
         if ($manual) {
             hx_exec("UPDATE jobs SET attempts=0,due=:now,state='pending' WHERE state='failed'",['now'=>time()]);
             hx_exec('UPDATE scan SET due=0');
@@ -360,8 +392,11 @@ function hx_run(int $limit, bool $scan=false, bool $manual=false, bool $urgentOn
             for ($page=0; $page<4 && time()<$until; ++$page) {
                 if (!hx_near_scan($config)) break;
             }
-            for ($page=0; $page<16 && time()<$until; ++$page) {
-                if (!hx_scan($config)) break;
+            // Bound each pass independently, sharing the same wall-clock budget.
+            $pages = [0,0];
+            while (time()<$until) {
+                $phase = $q->querySingle('SELECT arrival FROM scan_phase WHERE id=1');
+                if (++$pages[$phase]>16 || !hx_scan($config)) break;
             }
         }
         hx_process_jobs($config,$limit,$deadline,$urgentOnly);
@@ -371,6 +406,8 @@ function hx_run(int $limit, bool $scan=false, bool $manual=false, bool $urgentOn
 }
 
 function hx_enqueue_orders(array $orders, array $config, bool $near=false): void {
+    $midnight = (new DateTimeImmutable('today',new DateTimeZone('Asia/Tokyo')))->getTimestamp();
+    $checked = hx_queue()->prepare('SELECT checked FROM link_checks WHERE stay=:stay');
     foreach ($orders as $order) {
         $stay = $order['stay_code']??null;
         $reservation = $order['reservation_code']??null;
@@ -392,7 +429,9 @@ function hx_enqueue_orders(array $orders, array $config, bool $near=false): void
         } elseif ($matches && $old['status']==='active' && $old['arrival']===($order['check_in_date']??null)
             && $old['departure']===$order['check_out_date'] && $old['guest_count']===($order['number_of_guests']??null)
             && !hx_needs_progress($config,$order,$old,$previous)) {
-            continue;
+            // A stale list can also show a link which the field endpoint lost.
+            $checked->bindValue(':stay',$stay,SQLITE3_TEXT);
+            if (($checked->execute()->fetchArray(SQLITE3_NUM)[0]??0)>=$midnight) continue;
         }
         // Never reset an outstanding retry's backoff or exhausted attempt budget.
         hx_exec('INSERT OR IGNORE INTO jobs(stay,reservation,due) VALUES(:stay,:reservation,:now)',
@@ -436,11 +475,13 @@ function hx_near_scan(array $config): bool {
 // Pin both boundaries before I/O; a retry after midnight must use the same page.
 function hx_scan(array $config): bool {
     $q = hx_queue();
-    $scan = $q->querySingle('SELECT * FROM scan JOIN scan_progress USING(id) WHERE id=1',true);
+    $scan = $q->querySingle('SELECT * FROM scan JOIN scan_progress USING(id) JOIN scan_phase USING(id) WHERE id=1',true);
     if ($scan['due']>time()) return false;
     try {
         if (!$scan['first_day']) {
-            $today = new DateTimeImmutable('today');
+            $today = new DateTimeImmutable('today',new DateTimeZone('Asia/Tokyo'));
+            $scan['origin'] = $today->format('Y-m-d');
+            hx_exec('UPDATE scan_phase SET origin=:origin',['origin'=>$scan['origin']]);
             $scan['first_day'] = $today->modify('-7 days')->format('Y-m-d');
             $scan['horizon'] = $today->modify('+1 year')->format('Y-m-d');
             $scan['offset'] = 0;
@@ -450,15 +491,24 @@ function hx_scan(array $config): bool {
             hx_exec('DELETE FROM managed WHERE expires<=:now',['now'=>time()]);
         }
         $end = min($scan['horizon'], date('Y-m-d',strtotime($scan['first_day'].' +27 days')));
-        $orders = hx_orders(['start_check_out_date'=>$scan['first_day'],
-            'end_check_out_date'=>$end,'offset'=>$scan['offset']]);
+        // Retain the checkout pass for in-house and shortened stays. The
+        // arrival pass has no checkout bound, including at the anniversary.
+        $column = $scan['arrival'] ? 'check_in_date' : 'check_out_date';
+        $orders = hx_orders(['start_'.$column=>$scan['first_day'],
+            'end_'.$column=>$end,'offset'=>$scan['offset']]);
         hx_enqueue_orders($orders,$config);
         // Job inserts are replay-safe. Advance both cursor components atomically.
         $full = count($orders)===100;
-        $done = !$full && $end===$scan['horizon'];
+        $boundary = !$full && $end===$scan['horizon'];
+        $done = $boundary && $scan['arrival'];
         $next = $full ? $scan['first_day'] : date('Y-m-d',strtotime($end.' +1 day'));
         $q->exec('BEGIN IMMEDIATE');
         try {
+            if ($boundary) {
+                // Old in-flight checkout scans have no recorded origin.
+                $next = $scan['origin'] ?: date('Y-m-d',strtotime($scan['horizon'].' -1 year -1 day'));
+                hx_exec('UPDATE scan_phase SET arrival=:arrival',['arrival'=>(int)!$done]);
+            }
             hx_exec("UPDATE scan_progress SET first_day=:next, scan_error=''",['next'=>$done?'':$next]);
             hx_exec('UPDATE scan SET offset=:offset,due=:due,failures=0,
                 last_scan=CASE WHEN :done THEN :now ELSE last_scan END',
@@ -478,7 +528,8 @@ function hx_scan(array $config): bool {
 
 function hx_health(): array {
     $q = hx_queue();
-    $health = $q->querySingle("SELECT last_scan,last_success,last_near,near_scan.due AS next_near,scan.due AS next_full,
+    $health = $q->querySingle("SELECT last_scan,last_success,last_near,
+        (SELECT coalesce(max(checked),0) FROM link_checks) AS last_verified,near_scan.due AS next_near,scan.due AS next_full,
         scan.failures+near_scan.failures AS scan_failures, (SELECT last_worker FROM worker_health WHERE id=1) AS last_worker,
         succeeded,(scan_progress.first_day<>'' OR near_scan.first_day<>'') AS scanning,
         coalesce(nullif(near_error,''),nullif(scan_error,''),CASE WHEN EXISTS(SELECT 1 FROM jobs WHERE attempts>0)
@@ -503,28 +554,59 @@ function hx_process_jobs(array $config, int $limit, int $deadline, bool $urgentO
         $filter = $urgentOnly ? 'AND stay IN (SELECT stay FROM webhook_priority)' : '';
         $job = $q->querySingle("SELECT * FROM jobs WHERE state='pending' {$filter} AND due<=".time()." ORDER BY {$priority}due,rowid LIMIT 1",true);
         if (!$job) break;
-        $key = ['stay'=>$job['stay'],'generation'=>$job['generation']];
-        try {
-            hx_sync_job($job,$config);
-        } catch (Throwable $e) {
-            hx_exec('UPDATE scan_progress SET job_error=:error',['error'=>hx_reason($e,'hostex_job')]);
-            $tries = $job['attempts']+1;
-            hx_exec('UPDATE jobs SET state=:state,attempts=:tries,due=:due WHERE stay=:stay AND generation=:generation',
-                $key+['state'=>$tries>=6?'failed':'pending','tries'=>$tries,'due'=>time()+30*2**$tries]);
-            continue;
-        }
-        $q->exec('BEGIN IMMEDIATE');
-        try {
-            hx_exec('DELETE FROM jobs WHERE stay=:stay AND generation=:generation',$key);
-            if ($q->changes()) {
-                hx_exec('UPDATE scan_progress SET succeeded=succeeded+1');
-                hx_exec('UPDATE scan SET last_success=:now',['now'=>time()]);
-            }
-            $q->exec('COMMIT');
-        } catch (Throwable $e) {
-            $q->exec('ROLLBACK');
-            throw $e;
-        }
+        hx_process_one($job,$config);
     }
     return $i;
+}
+
+// Under the normal worker/admin locks, retry only an existing local binding.
+// Never accept a reservation/stay association supplied by a browser.
+function hx_retry_known(string $stay, array $config): void {
+    if (!hx_code($stay)) throw new RuntimeException('hostex_unknown_stay');
+    $q = hx_queue();
+    $q->exec('BEGIN IMMEDIATE');
+    try {
+        hx_exec("INSERT OR IGNORE INTO jobs(stay,reservation,due)
+            SELECT stay,reservation,:now FROM managed WHERE stay=:stay AND expires>:now",
+            ['stay'=>$stay,'now'=>time()]);
+        hx_exec("UPDATE jobs SET due=:now,attempts=0,state='pending',generation=generation+1 WHERE stay=:stay",
+            ['stay'=>$stay,'now'=>time()]);
+        $stmt = $q->prepare('SELECT * FROM jobs WHERE stay=:stay');
+        $stmt->bindValue(':stay',$stay,SQLITE3_TEXT);
+        $job = $stmt->execute()->fetchArray(SQLITE3_ASSOC);
+        if (!$job) throw new RuntimeException('hostex_unknown_stay');
+        $q->exec('COMMIT');
+    } catch (Throwable $e) {
+        $q->exec('ROLLBACK');
+        throw $e;
+    }
+    $error = hx_process_one($job,$config);
+    if ($error!==null) throw new RuntimeException($error);
+}
+
+function hx_process_one(array $job,array $config): ?string {
+    $q = hx_queue();
+    $key = ['stay'=>$job['stay'],'generation'=>$job['generation']];
+    try {
+        hx_sync_job($job,$config);
+    } catch (Throwable $e) {
+        hx_exec('UPDATE scan_progress SET job_error=:error',['error'=>hx_reason($e,'hostex_job')]);
+        $tries = $job['attempts']+1;
+        hx_exec('UPDATE jobs SET state=:state,attempts=:tries,due=:due WHERE stay=:stay AND generation=:generation',
+            $key+['state'=>$tries>=6?'failed':'pending','tries'=>$tries,'due'=>time()+30*2**$tries]);
+        return hx_reason($e,'hostex_job');
+    }
+    $q->exec('BEGIN IMMEDIATE');
+    try {
+        hx_exec('DELETE FROM jobs WHERE stay=:stay AND generation=:generation',$key);
+        if ($q->changes()) {
+            hx_exec('UPDATE scan_progress SET succeeded=succeeded+1');
+            hx_exec('UPDATE scan SET last_success=:now',['now'=>time()]);
+        }
+        $q->exec('COMMIT');
+    } catch (Throwable $e) {
+        $q->exec('ROLLBACK');
+        throw $e;
+    }
+    return null;
 }
