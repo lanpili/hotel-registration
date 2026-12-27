@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "4.2.3",
+    "version": "4.2.4",
     "min_php": "8.1.34",
-    "size": 213409,
-    "sha256": "081c40c5805589a178be5dbef2125d7342c83a2776337fbd870d67293712f940",
+    "size": 214585,
+    "sha256": "c6a037f7327f240d0dc83fd023ee85928ded54b21bf2d746386ac7e7858f2488",
     "notes": {
-        "zh": "同步三语 AI 配置和同版参考客户端。加强人数答复、名单锁定、重复姓名与人数同步后的复核。升级网站不会自动替换机器人。",
-        "ja": "AI 設定と参考クライアントを同じ版に統一。人数の回答、ロック、同姓同名、同期後の再確認に対応。外部ボットは別途更新してください。",
-        "en": "Align AI instructions and reference client. Check replies, locked rosters and duplicate names; review verified total changes. Update external bots separately."
+        "zh": "同步三语机器人说明和参考客户端。订单取消静默处理，异常状态提醒复核；取消后新消息仍可唤醒 AI，低风险回复仅限授权模板。网站升级不会替换外部机器人。",
+        "ja": "キャンセル自体は通知せず、異常状態は確認を依頼。キャンセル後の新着通知と限定返信の手順を追加。外部ボットは別途更新してください。",
+        "en": "Silent cancellations, abnormal status alerts and independent guest message handling after cancellation. Restricted reply templates. Update the external responder separately."
     }
 }
