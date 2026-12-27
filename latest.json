@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "4.1.2",
+    "version": "4.2.0",
     "min_php": "8.1.34",
-    "size": 179598,
-    "sha256": "2398feb7aedba1064279c9bc3bcdd36827398d537ee5baaca4917831bf49c1f0",
+    "size": 203499,
+    "sha256": "80c609106f683a8f4e88c0a50f72dda5b664d879db0d86c905493f8eabf8dbad",
     "notes": {
-        "zh": "完善三语 AI 接入说明：分批登记、人数询问与完成确认、进度回退、失败重试、发送回读与防重。更新后请重新复制给机器人，网站不会自动修改外部程序。",
-        "ja": "AI 設定手順を3言語で改訂。分割登録、人数と完了の確認、訂正、再試行、送信確認と重複防止を明記。更新後に再コピーしてください。外部ボットは自動更新されません。",
-        "en": "Expanded AI setup in three languages: split registration, attendance questions, completion, corrections, retries, readback and deduplication. Copy the new instructions after upgrading. External bots are not updated automatically."
+        "zh": "Hostex 新订单（1–10人）由代表者统一填报。专属链接可跨设备恢复草稿，已保存证件仅可追加。全员正式提交后锁定，可由管理员开放修改。改善退房失效、人数核对、名簿导出及备份。升级前请完整备份；外部机器人需单独更新。",
+        "ja": "Hostexの新規予約（1～10名）は代表者が全員分を登録。専用リンクで端末を替えて下書きを再開できます。保存済みの書類は追加のみ。提出後の修正には管理者の許可が必要です。更新前にバックアップしてください。外部ボットは別途更新が必要です。",
+        "en": "New Hostex stays for 1–10 people use one representative form. Resume drafts across devices via the private link. Saved documents are append-only. Final submissions lock until reopened by an administrator. Back up before upgrading. Update external bots separately."
     }
 }
