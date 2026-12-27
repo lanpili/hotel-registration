@@ -17,7 +17,7 @@ class Party(test_guest.Site):
             "session_id('partytest');require 'app.php';" + code], cwd=self.root, text=True)
 
     def test_schema(self):
-        self.assertEqual(self.php('echo APP_VERSION, ":", APP_SCHEMA_VERSION;'), '4.2.5:6')
+        self.assertEqual(self.php('echo APP_VERSION, ":", APP_SCHEMA_VERSION;'), '4.2.6:6')
         self.assertTrue({'party_forms', 'party_files', 'party_history'} <=
                         {x[0] for x in self.sql("SELECT name FROM sqlite_master WHERE type='table'")})
         self.assertIn('party_mode', [x[1] for x in self.sql('PRAGMA table_info(invitations)')])

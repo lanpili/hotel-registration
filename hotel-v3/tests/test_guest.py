@@ -204,9 +204,17 @@ class Browser(Site):
         p.fill('[name=confirm]',password)
         p.locator('.login button').click()
         create=p.locator('form:has([value=add_hotel])')
+        self.assertFalse(create.is_visible(), 'Add hotel must start collapsed')
+        toggle=p.locator('details:has([value=add_hotel]) > summary')
+        toggle.click()
         create.locator('[name=name]').fill('Third Hotel')
+        toggle.click()
+        self.assertFalse(create.is_visible())
+        toggle.click()
+        self.assertEqual(create.locator('[name=name]').input_value(),'Third Hotel')
         create.locator('[name=slug]').fill('third-hotel')
-        create.locator('button').click()
+        create.locator('button[type=submit]').click()
+        self.assertFalse(create.is_visible())
         links=p.locator('[data-copy-link]').evaluate_all('els=>els.map(e=>e.dataset.copyLink)')
         self.assertTrue(any(v.endswith('/index.php') for v in links),links)
         link=next(v for v in links if v.endswith('/index.php?hotel=third-hotel'))
@@ -240,13 +248,124 @@ class Browser(Site):
         self.assertNotIn(ref,p.inner_text('body'))
         self.assertEqual(self.errors,[])
 
-    def test_mobile_admin_four_tabs_and_settings(self):
+    def hotel_admin(self):
+        self.db.executescript("""
+          INSERT INTO settings VALUES('default_hotel_id','1'),('default_room_1','101');
+          UPDATE hotels SET address='East & West',phone='03-1234',map_url='https://maps.app.goo.gl/demo',
+            map_embed='https://www.google.com/maps/embed?pb=test' WHERE id=1;
+          UPDATE hotels SET active=0 WHERE id=2;
+        """)
+        self.admin_session()
+        self.p.goto(self.url+'admin.php?view=hotels&lang=zh')
+
+    def test_copy_hotel_as_new_draft(self):
+        self.hotel_admin()
+        p=self.p
+        before=self.db.execute('SELECT * FROM hotels ORDER BY id').fetchall()
+        for lang,label in [('ja','コピーして追加'),('en','Duplicate'),('zh','复制添加')]:
+            p.goto(self.url+'admin.php?view=hotels&lang='+lang)
+            p.click('#hotel-1 summary')
+            p.fill('#hotel-1 [name=phone]','not saved')
+            button=p.locator('#hotel-1 [data-copy-hotel]')
+            self.assertEqual(button.count(),1)
+            self.assertEqual(button.inner_text(),label)
+            button.click()
+            form=p.locator('#hotel-add form')
+            self.assertTrue(form.is_visible())
+            self.assertEqual(p.evaluate('document.activeElement.name'),'name')
+            self.assertIn('Test',form.inner_text())
+            for field in ('name','slug','default_room'):
+                self.assertEqual(form.locator('[name='+field+']').input_value(),'')
+            self.assertEqual(form.locator('[name=phone]').input_value(),'03-1234')
+            self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'),390)
+        form.locator('[name=name]').fill('East branch')
+        self.confirm=False
+        p.click('#hotel-2 summary')
+        p.click('#hotel-2 [data-copy-hotel]')
+        self.assertTrue(self.dialogs)
+        self.assertEqual(form.locator('[name=name]').input_value(),'East branch')
+        self.assertEqual(self.db.execute('SELECT * FROM hotels ORDER BY id').fetchall(),before)
+        self.confirm=True
+        form.locator('[name=slug]').fill('east')
+        form.locator('[type=submit]').click()
+        self.assertEqual(self.db.execute('SELECT * FROM hotels WHERE id<3 ORDER BY id').fetchall(),before)
+        self.assertEqual(self.db.execute('SELECT name,slug,folder_key,address,phone,map_url,map_embed FROM hotels WHERE id=3').fetchone(),
+            ('East branch','east','east','East & West','03-1234','https://maps.app.goo.gl/demo','https://www.google.com/maps/embed?pb=test'))
+        self.assertEqual(self.db.execute("SELECT value FROM settings WHERE key='default_room_3'").fetchone(),('',))
+        self.assertEqual(p.locator('.hotel-fold[open]').count(),0)
+        self.assertEqual(self.errors,[])
+
+    def test_add_hotel_validation_and_retry(self):
+        self.hotel_admin()
+        p=self.p
+        p.click('#hotel-add summary')
+        form=p.locator('#hotel-add form')
+        slug=form.locator('[name=slug]')
+        self.assertFalse(form.evaluate('f=>f.checkValidity()'))
+        form.locator('[name=name]').fill('A & B')
+        form.locator('[name=default_room]').fill('102')
+        for invalid in ('two','one','bad--slug','Capital'):
+            slug.fill(invalid)
+            self.assertFalse(slug.evaluate('e=>e.checkValidity()'))
+        slug.fill('new-hotel')
+        self.assertTrue(slug.evaluate('e=>e.checkValidity()'))
+        self.assertEqual(form.locator('output').inner_text(),self.url+'index.php?hotel=new-hotel')
+        # A concurrent add after page load must be caught at save time.
+        self.db.execute("INSERT INTO hotels(name,slug,folder_key,created_at) VALUES('New','new-hotel','new-hotel','')")
+        self.db.commit()
+        submit=form.locator('[type=submit]')
+        submit.click()
+        self.assertTrue(form.is_visible())
+        self.assertIn('已被使用',p.inner_text('.notice.error'))
+        self.assertEqual(form.locator('[name=name]').input_value(),'A & B')
+        self.assertEqual(form.locator('[name=default_room]').input_value(),'102')
+        slug.fill('new-hotel-2')
+        form.locator('[name=map_url]').fill('https://example.org/invalid')
+        submit.click()
+        self.assertTrue(form.is_visible())
+        self.assertEqual(slug.input_value(),'new-hotel-2')
+        p.click('#clear-hotel')
+        self.assertEqual(slug.input_value(),'')
+        self.assertEqual(form.locator('[name=default_room]').input_value(),'')
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM hotels').fetchone(),(3,))
+        self.assertEqual(self.errors,[])
+
+    def test_hotel_folds(self):
+        self.hotel_admin()
+        p=self.p
+        for width in (320,390,1024):
+            p.set_viewport_size({'width':width,'height':844})
+            for lang in ('zh','en','ja'):
+                p.goto(self.url+'admin.php?view=hotels&lang='+lang)
+                cards=p.locator('.hotel-card')
+                self.assertEqual(cards.count(),2)
+                for i,hotel in enumerate(('Test','Other')):
+                    card=cards.nth(i)
+                    self.assertFalse(card.locator('[name=name]').is_visible())
+                    summary=card.locator('summary')
+                    self.assertIn(hotel,summary.inner_text())
+                    self.assertIn('0',summary.inner_text())
+                    self.assertTrue(summary.locator('.active' if not i else '.inactive').is_visible())
+                    summary.click()
+                    self.assertTrue(card.locator('[name=name]').is_visible())
+                    self.assertTrue(card.evaluate('''el=>el.querySelector('form.inline').getBoundingClientRect().top >
+                        el.querySelector('[name=map_embed]').getBoundingClientRect().bottom'''))
+                    self.assertFalse(cards.nth(1-i).locator('[name=name]').is_visible())
+                    self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'),width)
+                    summary.click()
+        self.assertEqual(self.errors,[])
+
+    def admin_session(self):
         self.db.execute("insert into admins values (1,'Demo','example')")
         self.db.commit()
         subprocess.run(['php','-d','session.save_path='+str(self.root),'-r',
           "session_id('demoadmin');require 'app.php';$_SESSION=['admin_id'=>1,'auth_stamp'=>'example','admin_hotel_id'=>2];"],cwd=self.root,check=True)
         p=self.p
         p.context.add_cookies([dict(name='hotel_v3',value='demoadmin',url=self.url)])
+
+    def test_mobile_admin_four_tabs_and_settings(self):
+        self.admin_session()
+        p=self.p
         for width in (320,390,1024):
             p.set_viewport_size({'width':width,'height':844})
             for code in ('ja','zh','en'):

@@ -105,8 +105,12 @@ function desk_filters(array $filters,int $count,string $hotelName): void {
     <?php
 }
 
-function desk_default_room_field(?int $hotelId=null): void {
-    $room=$hotelId===null?'':setting('default_room_'.$hotelId); ?>
+function desk_slug_taken(): string {
+    return desk_text('链接名称已被使用，请换一个。','このリンク名は使用中です。別の名前を入力してください。','This link name is taken. Choose another.');
+}
+
+function desk_default_room_field(?int $hotelId=null,string $draft=''): void {
+    $room=$hotelId===null?$draft:setting('default_room_'.$hotelId); ?>
     <label class="field"><span><?= desk_text('默认室名（可选）','既定の室名（任意）','Default room (optional)') ?></span>
       <input name="default_room" maxlength="100" value="<?= e($room) ?>">
       <small class="help"><?= desk_text('仅填写已确认适用于新登记的室名。可逐条修改，不更改旧登记。','新規登録に使う室名が確定している場合のみ入力してください。個別に変更でき、既存の登録には影響しません。','Use only a confirmed room name for new registrations. You can edit it per stay. Existing records won’t change.') ?></small>

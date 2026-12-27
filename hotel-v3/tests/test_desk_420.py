@@ -289,6 +289,13 @@ class Desk420(unittest.TestCase):
         self.assertNotIn('href="https://other.invalid', mismatch)
         self.assertNotIn('>Back to guest register', mismatch)
 
+    def test_add_never_edits_existing_hotel(self):
+        self.allow_rejection=True
+        before=self.db.execute('SELECT * FROM hotels ORDER BY id').fetchall()
+        self.get('view=hotels',dict(action='add_hotel',csrf='demo',id=1,name='Wrong',slug='new'))
+        self.get('view=hotels',dict(action='save_hotel',csrf='demo',name='Wrong',slug='new'))
+        self.assertEqual(self.db.execute('SELECT * FROM hotels ORDER BY id').fetchall(),before)
+
     def test_default_room_is_optional_per_hotel_and_never_rewrites_existing_stays(self):
         self.stays()
         page = self.get('view=hotels&lang=en')

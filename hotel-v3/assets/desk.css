@@ -74,3 +74,25 @@ nav.toolbar.admin-toolbar{display:flex;align-items:stretch;gap:4px;background:#f
 .party-changes td:last-child{background:#e6f7ef;color:#15583a}
 .record .desk-warning{border-left:3px solid #ba5700;padding:8px;background:#fff4e3;color:#7d3800}
 @media(max-width:540px){.back-office .record .actions{display:flex;flex-wrap:wrap;gap:8px}.back-office .record .actions :is(a,button){min-height:44px;margin:0}.back-office .record form.inline{margin:4px 0;max-width:100%}.back-office .record form.inline button{white-space:normal;min-height:44px}}
+/* Hotel management: keep the whole summary tappable, including its status. */
+.hotel-fold>summary{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer;list-style:none;font-weight:600}
+.hotel-fold>summary::-webkit-details-marker{display:none}
+.hotel-fold>summary:after{content:'';width:8px;height:8px;flex:none;margin:0 4px 0 auto;border:solid #707885;border-width:0 2px 2px 0;transform:rotate(45deg) translateY(-2px)}
+.hotel-fold[open]>summary:after{transform:rotate(225deg) translateY(-2px)}
+#hotel-add>summary{color:var(--green);border-top:1px solid var(--line)}
+#hotel-add>form{padding-top:12px}
+.hotel-card.card{padding-block:0;margin-bottom:12px}
+.hotel-card[open]{padding-bottom:20px}
+.hotel-card>summary{padding:16px 0}
+.hotel-card[open]>summary{border-bottom:1px solid var(--line)}
+.hotel-title{min-width:0;flex:1;line-height:1.45}
+.hotel-title small{display:block;font-weight:400;margin-top:3px}
+.hotel-card .status-pill{flex:none;border-radius:20px;font-size:12px;line-height:1.6;padding:3px 10px;background:#f0f1f4;color:#555a64}
+.hotel-card .status-pill.active{background:#e6f7ef;color:#15583a}
+.hotel-fold :is(input,textarea){font-size:16px}
+.hotel-fold [hidden]{display:none}
+#slug-error{color:#ad312b}
+#slug-error:empty{display:none}
+.hotel-preview{background:#f5f6f8;border-radius:10px;padding:10px 12px;overflow-wrap:anywhere}
+.hotel-card .hotel-maintenance{border-top:1px solid var(--line);padding-top:16px}
+.hotel-maintenance form.inline{margin:0}

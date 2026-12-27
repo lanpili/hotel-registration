@@ -334,7 +334,7 @@ class HeadcountAdapter(RelayFixture):
             with self.assertRaises(self.module.Hold):self.module.cancelled_draft(topic,'zh')
 
     def test_binding_and_language(self):
-        self.assertEqual(r.CLIENT_VERSION, '4.2.5')
+        self.assertEqual(r.CLIENT_VERSION, '4.2.6')
         for word in ['实际入住的确是3人','是的，3人','我們實際入住三位','Yes, 3 people','はい、3名です。','네, 3명입니다']:
             self.assertEqual(self.module.number(word), 3, word)
         for word in ['大概3人','3人？','3人另有小孩','3人\n\nUnknown','3 adults','3人或4人']:

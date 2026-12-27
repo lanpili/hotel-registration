@@ -118,7 +118,11 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 query('INSERT INTO settings(key,value) VALUES(:key,:value) ON CONFLICT(key) DO UPDATE SET value=excluded.value',['key'=>'system_name','value'=>$systemName]);
                 $view='settings';$message=t('系统名称已保存。');
             }elseif($action==='add_hotel'||$action==='save_hotel'){
-                $id=(int)($_POST['id']??0);$name=input($_POST,'name',100);$slug=input($_POST,'slug',60);
+                $id=filter_var($_POST['id']??0,FILTER_VALIDATE_INT);
+                if($id===false || ($action==='add_hotel' ? $id!==0 : $id<=0))throw new RuntimeException(t('输入内容过长或格式错误。'));
+                $view='hotels';
+                if(!$id)$addDraft=array_filter(array_intersect_key($_POST,array_flip(['name','slug','address','phone','default_room','map_url','map_embed'])),'is_string');
+                $name=input($_POST,'name',100);$slug=input($_POST,'slug',60);
                 if($name==='')throw new RuntimeException(t('酒店名称不能为空。'));
                 if(!$id&&!preg_match('/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/',$slug))throw new RuntimeException(t('酒店名称和链接名称不能为空，链接名称请用英文小写、数字和短横线。'));
                 $values=['name'=>$name,'slug'=>$slug,'address'=>input($_POST,'address',300),'phone'=>input($_POST,'phone',100),'map'=>google_map_url(input($_POST,'map_url',2048)),'embed'=>google_map_url(input($_POST,'map_embed',8000),true)];
@@ -130,6 +134,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                         query('UPDATE hotels SET name=:name,address=:address,phone=:phone,map_url=:map,map_embed=:embed WHERE id=:id',$values+['id'=>$id]);
                         if($db->changes()!==1)throw new RuntimeException(t('输入内容过长或格式错误。'));
                     }else{
+                        if(rows('SELECT id FROM hotels WHERE slug=:slug OR folder_key=:slug',['slug'=>$slug]))throw new RuntimeException(desk_slug_taken());
                         query('INSERT INTO hotels(name,slug,folder_key,address,phone,map_url,map_embed,created_at) VALUES(:name,:slug,:folder,:address,:phone,:map,:embed,:created)',$values+['folder'=>$slug,'created'=>date('c')]);
                         $newHotelId=(int)$db->lastInsertRowID();
                         if(default_hotel_id()===0)put_setting('default_hotel_id',(string)$newHotelId);
@@ -403,18 +408,99 @@ if(!$authorized): ?>
 <?php if(!empty($_SESSION['audit_failed'])){notice(desk_text('有操作未能写入日志。','操作履歴を保存できませんでした。','An audit entry could not be saved.'),true);unset($_SESSION['audit_failed']);} ?>
 <?php if($view==='audit'):desk_audit();elseif($view==='hotels'): ?>
 <section class="card"><h2><?= e(t('酒店管理')) ?></h2><p class="help"><?= e(t('可使用同一管理员账号管理多家酒店。每家酒店有独立登记链接、资料和照片目录。')) ?></p><?php if(!$hasHotels): ?><p class="notice"><?= e(t('尚未添加酒店。请先添加第一家酒店；它将使用原登记链接。')) ?></p><?php endif; ?>
-<h3><?= e(t('添加酒店')) ?></h3><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="add_hotel"><div class="grid"><?php field('酒店名称','name');field('链接名称','slug'); ?><small class="help full"><?= e(t('链接名称请用英文小写、数字和短横线，例如 kuramae；链接：')) ?> <?= e(current_script_directory()) ?>/index.php?hotel=…</small><?php field('酒店地址','address');field('酒店电话','phone');desk_default_room_field(); ?><label class="field"><span><?= e(t('Google地图链接')) ?></span><input type="url" name="map_url"></label><label class="field full"><span><?= e(t('地图嵌入代码')) ?></span><textarea name="map_embed"></textarea></label></div><div class="actions"><button><?= e(t('添加酒店')) ?></button></div></form></section>
-<?php $hotelList=hotels();$defaultHotelId=default_hotel_id();foreach($hotelList as $hotel): $hotelId=(int)$hotel['id'];$bookingCount=(int)rows('SELECT COUNT(*) AS total FROM bookings WHERE hotel_id=:id',['id'=>$hotelId])[0]['total'];$isDefault=$hotelId===$defaultHotelId;$isActive=(int)$hotel['active']===1; ?>
-<section class="card hotel-card"><div class="summary"><h3><?= e($hotel['name']) ?> <span class="help">#<?= $hotelId ?></span> <span class="status-pill <?= $isActive?'active':'inactive' ?>"><?= e(t($isActive?'营业中':'已停用')) ?></span></h3></div>
+<?php
+$hotelList=hotels();$defaultHotelId=default_hotel_id();
+$draft=$error?($addDraft??[]):[];
+$usedLinks=array_values(array_unique(array_merge(array_column($hotelList,'slug'),array_column($hotelList,'folder_key'))));
+$linkBase=hotel_url(['id'=>$defaultHotelId===0?0:-1,'slug'=>'']);
+?>
+<details id="hotel-add" class="hotel-fold"<?= $draft?' open':'' ?>><summary><?= e(t('添加酒店')) ?></summary><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="add_hotel">
+<p class="help" id="copy-hotel-note" hidden><strong></strong> · <?= desk_text('已复制地址、电话和地图，请核对后再添加。','住所・電話・地図をコピーしました。追加前にご確認ください。','Address, phone and map copied. Check them before adding the hotel.') ?></p>
+<div class="grid">
+  <label class="field"><span><?= e(t('酒店名称')) ?> <b>*</b></span>
+    <input name="name" required maxlength="100" value="<?= e($draft['name']??'') ?>">
+  </label>
+  <label class="field"><span><?= e(t('链接名称')) ?> <b>*</b></span>
+    <input id="new-slug" name="slug" required maxlength="60" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="kuramae" autocapitalize="none" spellcheck="false" autocomplete="off" value="<?= e($draft['slug']??'') ?>" aria-describedby="slug-rule slug-error">
+    <small class="help" id="slug-rule"><?= desk_text('用小写字母、数字和短横线，创建后不可修改。','半角英小文字・数字・ハイフンを使用。作成後は変更できません。','Use lowercase letters, digits and hyphens. Cannot be changed later.') ?></small>
+    <small id="slug-error" role="alert"></small>
+  </label>
+  <div class="help full hotel-preview"><?= e(t('固定登记链接')) ?> · <output for="new-slug" data-base="<?= e($linkBase) ?>"><?= e($linkBase.($defaultHotelId===0?'':'…')) ?></output></div>
+  <?php field('酒店地址','address',$draft['address']??''); ?>
+  <label class="field"><span><?= e(t('酒店电话')) ?></span><input type="tel" name="phone" maxlength="100" value="<?= e($draft['phone']??'') ?>"></label>
+  <?php desk_default_room_field(null,$draft['default_room']??''); ?>
+  <label class="field"><span><?= e(t('Google地图链接')) ?></span><input type="url" name="map_url" maxlength="2048" value="<?= e($draft['map_url']??'') ?>"></label>
+  <label class="field full"><span><?= e(t('地图嵌入代码')) ?></span><textarea name="map_embed" maxlength="8000"><?= e($draft['map_embed']??'') ?></textarea></label>
+</div>
+<div class="actions"><button type="submit"><?= e(t('添加酒店')) ?></button>
+<button type="button" class="secondary" id="clear-hotel" hidden><?= desk_text('清空表单','入力をクリア','Clear form') ?></button></div></form></details></section>
+<?php foreach($hotelList as $hotel): $hotelId=(int)$hotel['id'];$bookingCount=(int)rows('SELECT COUNT(*) AS total FROM bookings WHERE hotel_id=:id',['id'=>$hotelId])[0]['total'];$isDefault=$hotelId===$defaultHotelId;$isActive=(int)$hotel['active']===1; ?>
+<details class="card hotel-card hotel-fold" id="hotel-<?= $hotelId ?>"<?= $error && $action==='save_hotel' && ($id??0)===$hotelId?' open':'' ?>>
+<summary>
+  <span class="hotel-title"><?= e($hotel['name']) ?><small class="help">#<?= $hotelId ?> · <?= e(t('登记记录')) ?> <?= $bookingCount ?></small></span>
+  <span class="status-pill <?= $isActive?'active':'inactive' ?>"><?= e(t($isActive?'营业中':'已停用')) ?></span>
+</summary>
 <div class="actions">
 <?php if($isActive): ?><a class="button" target="_blank" rel="noopener" href="<?= e(hotel_url($hotel)) ?>"><?= e(t('打开入住登记页面')) ?></a><button class="secondary" type="button" data-copy-link="<?= e(hotel_url($hotel)) ?>"><?= e(t('复制链接')) ?></button><?php else: ?><span class="help"><?= e(t('登记链接已暂停')) ?></span><?php endif; ?>
+<button type="button" class="secondary" data-copy-hotel hidden><?= desk_text('复制添加','コピーして追加','Duplicate') ?></button>
 <a class="button secondary" href="admin.php?view=records&amp;hotel_id=<?= $hotelId ?>"><?= e(t('查看登记记录')) ?>（<?= $bookingCount ?>）</a>
+</div><p class="help"><?= e(t('固定登记链接')) ?>：<code><?= e(hotel_url($hotel)) ?></code></p>
+<form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="save_hotel"><input type="hidden" name="id" value="<?= $hotelId ?>"><div class="grid"><?php field('酒店名称','name',$hotel['name']); ?><label class="field"><span><?= e(t('链接名称')) ?></span><input value="<?= e($isDefault?t('原链接'):$hotel['slug']) ?>" readonly><small class="help"><?= e(t($isDefault?'此酒店继续使用原登记链接。':'创建后不可修改，避免旧登记链接失效。')) ?></small></label><?php field('酒店地址','address',$hotel['address']);field('酒店电话','phone',$hotel['phone']);desk_default_room_field($hotelId); ?><label class="field"><span><?= e(t('Google地图链接')) ?></span><input type="url" name="map_url" value="<?= e($hotel['map_url']) ?>"></label><label class="field full"><span><?= e(t('地图嵌入代码')) ?></span><textarea name="map_embed"><?= e($hotel['map_embed']) ?></textarea></label></div><div class="actions"><button class="secondary"><?= e(t('保存')) ?></button></div></form>
+<div class="actions hotel-maintenance">
 <form class="inline" method="post" data-confirm="<?= e(t($isActive?'停用后该登记链接将无法提交新登记，记录和照片保留。':'重新开放此酒店的登记链接？')) ?>"><?= csrf_field() ?><input type="hidden" name="action" value="<?= $isActive?'deactivate_hotel':'activate_hotel' ?>"><input type="hidden" name="id" value="<?= $hotelId ?>"><button class="secondary"><?= e(t($isActive?'停用酒店':'重新启用')) ?></button></form>
 <?php $hasLinks=$bookingCount===0&&desk_has_invitations($hotelId);if($bookingCount===0&&!$hasLinks): ?><form class="inline" method="post" data-confirm="<?= e(t('删除后无法恢复。仅无登记记录的酒店可以删除。确认删除？')) ?>"><?= csrf_field() ?><input type="hidden" name="action" value="delete_hotel"><input type="hidden" name="id" value="<?= $hotelId ?>"><button class="danger"><?= e(t('删除酒店')) ?></button></form><?php endif; ?>
-</div><p class="help"><?= e(t('固定登记链接')) ?>：<code><?= e(hotel_url($hotel)) ?></code></p>
+</div>
 <?php if($bookingCount>0): ?><p class="help"><?= e(t('此酒店已有登记记录，不能删除；请停用以保留历史记录。')) ?></p><?php elseif($hasLinks): ?><p class="help"><?= e(desk_invitation_history()) ?></p><?php endif; ?>
-<form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="save_hotel"><input type="hidden" name="id" value="<?= $hotelId ?>"><div class="grid"><?php field('酒店名称','name',$hotel['name']); ?><label class="field"><span><?= e(t('链接名称')) ?></span><input value="<?= e($isDefault?t('原链接'):$hotel['slug']) ?>" readonly><small class="help"><?= e(t($isDefault?'此酒店继续使用原登记链接。':'创建后不可修改，避免旧登记链接失效。')) ?></small></label><?php field('酒店地址','address',$hotel['address']);field('酒店电话','phone',$hotel['phone']);desk_default_room_field($hotelId); ?><label class="field"><span><?= e(t('Google地图链接')) ?></span><input type="url" name="map_url" value="<?= e($hotel['map_url']) ?>"></label><label class="field full"><span><?= e(t('地图嵌入代码')) ?></span><textarea name="map_embed"><?= e($hotel['map_embed']) ?></textarea></label></div><div class="actions"><button class="secondary"><?= e(t('保存')) ?></button></div></form></section>
+</details>
 <?php endforeach; ?>
+<script>
+(() => {
+    const panel = document.getElementById('hotel-add');
+    const form = panel.querySelector('form');
+    const note = document.getElementById('copy-hotel-note');
+    const clear = document.getElementById('clear-hotel');
+    const fields = [...form.querySelectorAll('input:not([type=hidden]),textarea')];
+    const slug = form.elements.namedItem('slug');
+    const output = form.querySelector('output');
+    const used = new Set(<?= json_encode($usedLinks,JSON_HEX_TAG|JSON_INVALID_UTF8_SUBSTITUTE) ?>);
+    function preview() {
+        const message = slug.validity.patternMismatch ? <?= json_encode(desk_text('格式不正确，请参考 kuramae-1。','形式を確認してください（例：kuramae-1）。','Use a format like kuramae-1.')) ?>
+            : used.has(slug.value) ? <?= json_encode(desk_slug_taken()) ?> : '';
+        slug.setCustomValidity(message);
+        document.getElementById('slug-error').textContent = message;
+        const base = output.dataset.base;
+        output.textContent = base.endsWith('?hotel=') ? base + (message || !slug.value ? '…' : slug.value) : base;
+    }
+    slug.addEventListener('input', preview);
+    preview();
+    function resetDraft() {
+        if (fields.some(field => field.value) && !confirm(<?= json_encode(desk_text('要放弃正在填写的新酒店资料吗？','入力中の新しいホテルの情報を破棄しますか？','Discard the new hotel details you entered?')) ?>)) return false;
+        for (const field of fields) field.value = '';
+        note.hidden = true;
+        preview();
+        return true;
+    }
+    clear.hidden = false;
+    clear.addEventListener('click', () => {
+        if (resetDraft()) form.elements.namedItem('name').focus();
+    });
+    document.querySelectorAll('[data-copy-hotel]').forEach(button => {
+        button.hidden = false;
+        button.addEventListener('click', () => {
+            if (!resetDraft()) return;
+            const source = button.closest('.hotel-card').querySelector('[value="save_hotel"]').form.elements;
+            for (const key of ['address','phone','map_url','map_embed']) {
+                form.elements.namedItem(key).value = source.namedItem(key).defaultValue;
+            }
+            note.querySelector('strong').textContent = source.namedItem('name').defaultValue;
+            note.hidden = false;
+            panel.open = true;
+            form.elements.namedItem('name').focus({preventScroll:true});
+            panel.scrollIntoView({block:'start'});
+        });
+    });
+})();
+</script>
 <script>document.querySelectorAll('[data-copy-link]').forEach(button=>button.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(button.dataset.copyLink);const old=button.textContent;button.textContent=<?= json_encode(t('已复制'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;setTimeout(()=>button.textContent=old,1600);}catch(error){window.prompt(<?= json_encode(t('复制链接'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,button.dataset.copyLink);}}));</script>
 <?php elseif($view==='settings'):desk_settings(); ?>
 <section class="card"><h2><?= e(t('系统名称')) ?></h2><p class="help"><?= e(t('后台页眉显示名称；不影响客人看到的酒店名称。')) ?></p><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="save_system_name"><div class="grid"><label class="field"><span><?= e(t('系统名称')) ?></span><input type="text" name="system_name" value="<?= e(setting('system_name')) ?>" maxlength="100"></label></div><div class="actions"><button class="secondary"><?= e(t('保存')) ?></button></div></form></section>
