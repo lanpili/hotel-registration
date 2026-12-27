@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "4.2.5",
+    "version": "4.2.6",
     "min_php": "8.1.34",
-    "size": 215816,
-    "sha256": "9c52dcb2e33ec13cb9017983d10c4b14bd173814a96f27e789ac3cf4363829a9",
+    "size": 218175,
+    "sha256": "6130f9ae16923a3eb44b55d55e8c3b921b7b5b5376b151896c557c40e077c523",
     "notes": {
-        "zh": "按房源独立管理住宿待办。正式取消后停止住宿提醒，继续处理新咨询。支持实时核验空房。外部机器人需单独更新。",
-        "ja": "施設別に滞在タスクを管理し、正式なキャンセル後は通知を停止。新着相談と空室確認に対応。外部ボットは別途更新。",
-        "en": "Isolate stay tasks by property. Retire them on confirmed cancellation while retaining new inquiries and verified availability checks. Upgrade external bots separately."
+        "zh": "添加酒店和已有酒店默认收起。可复制地址、电话和地图后新建酒店，预览固定链接并检查重名。停用、删除移至资料底部。",
+        "ja": "新規追加フォームと各ホテルの詳細を初期表示で折りたたみます。住所・電話・地図のコピー、固定リンクのプレビューと重複チェックに対応。停止・削除は下部に移動しました。",
+        "en": "Hotel forms start collapsed. Copy contact and map details to a new draft, preview its fixed link and check link availability. Deactivation and deletion are below the editor."
     }
 }
