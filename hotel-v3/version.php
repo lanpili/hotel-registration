@@ -1,5 +1,5 @@
 <?php
 const APP_APPLICATION = 'hotel-registration-v3';
-const APP_VERSION = '4.2.4';
+const APP_VERSION = '4.2.5';
 const APP_MIN_PHP = '8.1.34';
 const APP_SCHEMA_VERSION = 6;

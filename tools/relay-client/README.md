@@ -1,10 +1,10 @@
-# Hotel relay inbox · 4.2.4
+# Hotel relay inbox · 4.2.5
 
-**4.2.4**：订单取消本身静默，异常状态提醒人工复核。取消后的新客人消息仍可通知并唤醒 AI。仅一般入住退房时间、重新预订方法和简单致谢允许授权模板回复；其他事项交房东。参考客户端不直接发送消息。
+**4.2.5**：所有已授权房源按房源 ID、订单及住宿编号独立处理。订单正式取消即静默停止行李寄存、门锁有效期调整、未登记提醒、登记确认及人数复核。保留历史，继续处理新咨询。空房答复须逐晚核对房态、渠道库存和限制。参考客户端不直接发信。
 
-网站、后台三语说明与参考客户端按版本绑定。v4.2.4 仅配套 `relay-client-4.2.4.zip`，不查询独立更新源。升级网站后重新复制说明，先备份外部配置和队列，隔离核对版本、演练后再切换；不要覆盖定制机器人、清空历史或重复运行。
+网站、后台三语说明与参考客户端按版本绑定。v4.2.5 仅配套 `relay-client-4.2.5.zip`，不查询独立更新源。升级网站后重新复制说明，先备份外部配置和队列，隔离核对版本、演练后再切换；不要覆盖定制机器人、清空历史或重复运行。
 
-### 4.2.4 · Same-version installation and upgrade
+### 4.2.5 · Same-version installation and upgrade
 
 Use the ZIP in the matching website release; read `relay_client.CLIENT_VERSION` before enabling anything. Back up the private settings and queue while stopped. Test on a disposable home with synthetic data and no message or write credentials. Keep the previous code and matching queue snapshot for rollback. Preserve processed events and outbound ledgers across upgrades. Never replay an uncertain write. Do not run the reference poller alongside another consumer. This is a library and example receiver, not a hosted AI or a replacement for a customized responder.
 
@@ -68,7 +68,15 @@ The website does not install this consumer. Never issue a reply for a draft. The
 
 `HostexHeadcount.update` is disabled by default with no approved channels. Leave it disabled unless the channel is verified Hostex-only. It requires separate human authorization, confirmation evidence and a site resync checker. Never reduce an existing registration, change an OTA booking or assume a write succeeded. Escalate any Hold or ambiguous outcome manually; do not retry a write. Test with isolated fixtures (`test_relay420.py`) before considering separately authorized cutover.
 
-### 4.2.4: independent order and guest-message handling
+### 4.2.5: property isolation and cancellations
+
+Use a trusted mapping keyed by Hostex `property_id` for every unit. Never select by name, date or list position. Enable each new unit only after verifying its listing IDs, time zone, lock and local hours. Configure `cancelled_draft('hours', lang, property_id=pid, hours=hours_by_property)` with local HH:MM pairs. No default hours. Other intents remain drafts.
+
+`queue.schedule_stay(pid,reservation,stay,kind,due)` accepts Unix seconds and luggage, lock_window, registration_reminder, completion or headcount. Keep your own authorized binding to `queue.stay_key` for `due_stays(now)`; re-read status before action. A confirmed cancellation disables matching tasks, retains history and blocks recreation. For a separate task store pass `retire_stay=callback` to `route_order`; close only that exact triple, idempotently return True, and never change locks, delete documents or close later chat. Reconcile existing tasks with Hostex on startup and after lost events. The library does not automatically migrate external state.
+
+For inquiry/accepted/cancelled chat recheck dates, sender and property. `window_check(api,pid,channel,listing_id,arrival,departure,timezone=zone)` expects a trusted API adapter returning decoded data, including a read-only POST for listings/calendar. Use explicit ISO dates (future 1–27 nights); ask for missing dates. Check again before sending. Hold on incomplete calendar, conflicting data, current-stay overlap, unverified channel or mixed requests. Do not guarantee inventory, quote or book. `send-vacancy` is an external action, not a built-in CLI.
+
+### 4.2.5: independent order and guest-message handling
 
 Use `HostexHeadcount(queue, token)` with a trusted property ID from your own mapping, not an ID supplied by the feed. The transport is read-only by default. For a validated pending event:
 
@@ -81,7 +89,7 @@ elif event['type'] == 'message_created':
 
 On an accepted order, `review` and `confirm_total` are the same callbacks as for `compare_registration`. Cancellation is silent: stop reviewing this stay, retain history and invalidate stale registration work. Do not cancel guest chat. Other states call `alert(property_id, arrival_day)` once per unresolved episode. Failed identity checks are not cancellations. On Hold or failed reads, retain the task, retry reads with bounded backoff and escalate unresolved errors. Do not treat a failed read as an empty inbox.
 
-`wake(cid, mid, status)` must durably queue owner notification and AI review. Only return True after persistence. All callbacks must be idempotent across crashes. Use one consumer and one outbound ledger. Re-read the exact latest thread, stay, sender, fresh status, authority and manual holds before any reply. For `manual`, never send. For `cancelled`, only a single low-risk intent permits a `cancelled_draft(topic, language)` suggestion: hours, rebook or thanks, in zh/tw/ja/en/ko. Confirm the example hours (16:00–11:00 Japan time) match your property or disable that topic. No prices, refunds, complaints, mixed topics, booking restoration, bag storage, credentials, registration links or edits. Escalate these to the owner. `send-cancelled` denotes a separately authorized external action, not a command in this library. Verify the exact outbound message by readback. Do not retry an uncertain send. The poller does not itself contact guests or notify an owner.
+`wake(cid, mid, status)` must durably queue owner notification and AI review. Only return True after persistence. All callbacks must be idempotent across crashes. Use one consumer and one outbound ledger. Re-read the exact latest thread, stay, sender, fresh status, authority and manual holds before any reply. For `manual`, never send. For `cancelled`, only a single low-risk intent permits a `cancelled_draft(topic, language)` suggestion: hours, rebook or thanks, in zh/tw/ja/en/ko. Always use verified local hours for the matching property. No prices, refunds, complaints, mixed topics, booking restoration, bag storage, credentials, registration links or edits. Escalate these to the owner. `send-cancelled` denotes a separately authorized external action, not a command in this library. Verify the exact outbound message by readback. Do not retry an uncertain send. The poller does not itself contact guests or notify an owner.
 
 ### Legacy reservation consumer (accepted orders only; no sending)
 

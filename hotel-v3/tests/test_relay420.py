@@ -197,6 +197,72 @@ class HeadcountAdapter(RelayFixture):
         patch('time.time', return_value=1150).start()
 
 
+    def test_many_properties_isolated(self):
+        ids = [42, 76, 905, 12345, 99123456]
+        for pid in ids:
+            self.queue.schedule_stay(pid,'R-1','S:1','luggage',111)
+        self.queue.store([EVENT]); self.responses(dict(reservations=[projection(0,property_id=905,status='cancelled')]))
+        self.adapter.route_order(EVENT,905,None,None,None)
+        self.assertEqual({k for k,_,_ in self.queue.due_stays(200)},
+                         {self.queue.stay_key(p,'R-1','S:1') for p in ids if p!=905})
+
+    def test_per_property_hours(self):
+        hours={42:('14:30','10:30'),905:('17:00','09:30')}
+        for lang in ('zh','tw','ja','en','ko'):
+            s=self.module.cancelled_draft('hours',lang,property_id=905,hours=hours)
+            self.assertIn('17:00',s);self.assertIn('09:30',s);self.assertNotIn('14:30',s)
+        with self.assertRaises(self.module.Hold):self.module.cancelled_draft('hours','en',property_id=99,hours=hours)
+        with self.assertRaises(self.module.Hold):self.module.cancelled_draft('hours','ja')
+
+    def test_stay_tasks_cancel_only_exact_stay(self):
+        q=self.queue
+        for k in ('luggage','lock_window','registration_reminder','completion','headcount'):
+            self.assertTrue(q.schedule_stay(42,'R-1','S:1',k,1200))
+        self.assertTrue(q.schedule_stay(42,'R-1','S:2','luggage',1200))
+        with self.assertRaises(ValueError):q.schedule_stay(42,'R-1','S:1','guest_chat',1200)
+        self.queue.store([EVENT]); self.responses(dict(reservations=[projection(0,status='cancelled')]))
+        retire=Mock(side_effect=[False,True])
+        self.assertFalse(self.adapter.route_order(EVENT,42,None,None,None,retire_stay=retire))
+        self.assertEqual(len(q.due_stays(1300)),1)
+        self.assertFalse(q.schedule_stay(42,'R-1','S:1','completion',1400))
+        self.responses(dict(reservations=[projection(0,status='cancelled')]))
+        self.assertTrue(self.adapter.route_order(EVENT,42,None,None,None,retire_stay=retire))
+        self.assertEqual(len(r.Queue(self.home).due_stays(1500)),1)
+        retire.assert_called_with(42,'R-1','S:1')
+
+    def test_unconfirmed_keeps_tasks(self):
+        self.queue.schedule_stay(42,'R-1','S:1','lock_window',1000)
+        self.queue.store([EVENT]); self.responses(dict(reservations=[projection(0,status='pending')]))
+        retire=Mock();self.adapter.route_order(EVENT,42,None,None,self.review,retire_stay=retire)
+        retire.assert_not_called();self.assertEqual(len(self.queue.due_stays(1200)),1)
+
+    def test_prebooking_inquiry(self):
+        self.prepare_update(3)
+        self.thread['activities'][0]['activity_type']='inquiry'
+        e=dict(type='message_created',conversation_id='demo.42',message_id='m2',id=3,timestamp=1100)
+        self.queue.store([e]);self.responses(self.thread)
+        self.assertTrue(self.adapter.route_message(e,42,self.review))
+        self.review.assert_called_once_with('demo.42','m2','inquiry')
+
+    def test_vacancy_evidence(self):
+        dates=['2099-01-01','2099-01-02','2099-01-03']
+        rules=dict(closed_on_arrival=False,closed_on_departure=False,min_stay_on_arrival=1,max_stay_on_arrival=10)
+        rows=[dict(date=x,available=True,inventory=1,restrictions=rules) for x in dates]
+        rows[-1].update(available=False,inventory=0)
+        def api(path,body=None,**kw):
+            link=dict(channel_type='airbnb',listing_id='abc')
+            return {'properties':[dict(id=42,channels=[link],availabilities=rows)],'reservations':[],
+                    'listings':[dict(link,shelf_status='on',calendar=rows)]}
+        args=(api,42,'airbnb','abc',dates[0],dates[-1])
+        self.assertTrue(self.module.window_check(*args)[0])
+        rules['closed_on_departure']=True
+        with self.assertRaises(self.module.Hold):self.module.window_check(*args)
+        rules['closed_on_departure']=False;rows[1]['inventory']=0
+        with self.assertRaises(self.module.Hold):self.module.window_check(*args)
+        rows[1]['available']=False;self.assertFalse(self.module.window_check(*args)[0])
+        rows.pop(1)
+        with self.assertRaises(self.module.Hold):self.module.window_check(*args)
+
     def test_cancel_silent_no_fields(self):
         self.queue.store([EVENT])
         row = projection(0, status='cancelled', custom_fields=None)
@@ -263,12 +329,12 @@ class HeadcountAdapter(RelayFixture):
     def test_closed_topics(self):
         for lang in ('zh','tw','ja','en','ko'):
             for topic in ('hours','rebook','thanks'):
-                self.assertTrue(self.module.cancelled_draft(topic,lang))
+                self.assertTrue(self.module.cancelled_draft(topic,lang,property_id=42,hours={42:('14:00','10:00')}))
         for topic in ('refund','lock','registration','complaint','mixed'):
             with self.assertRaises(self.module.Hold):self.module.cancelled_draft(topic,'zh')
 
     def test_binding_and_language(self):
-        self.assertEqual(r.CLIENT_VERSION, '4.2.4')
+        self.assertEqual(r.CLIENT_VERSION, '4.2.5')
         for word in ['实际入住的确是3人','是的，3人','我們實際入住三位','Yes, 3 people','はい、3名です。','네, 3명입니다']:
             self.assertEqual(self.module.number(word), 3, word)
         for word in ['大概3人','3人？','3人另有小孩','3人\n\nUnknown','3 adults','3人或4人']:

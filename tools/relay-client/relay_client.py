@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-CLIENT_VERSION = '4.2.4'
+CLIENT_VERSION = '4.2.5'
 
 
 def unique_object(pairs):
@@ -110,7 +110,30 @@ class Queue:
         db.execute('CREATE TABLE IF NOT EXISTS chat_receipts(k TEXT PRIMARY KEY, stamp REAL NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS routing_alerts(k TEXT PRIMARY KEY)')
         db.execute('CREATE TABLE IF NOT EXISTS recheck(id INTEGER PRIMARY KEY, due REAL)')
+        db.execute('CREATE TABLE IF NOT EXISTS closed_stays(k TEXT PRIMARY KEY)')
+        db.execute('CREATE TABLE IF NOT EXISTS stay_tasks(k TEXT, kind TEXT, due INTEGER, PRIMARY KEY(k,kind))')
         return db
+
+    @staticmethod
+    def stay_key(pid, reservation, stay):
+        if type(pid) is not int or pid <= 0 or not all(isinstance(v,str) and v.strip() for v in (reservation,stay)):
+            raise ValueError()
+        return hashlib.sha256(json.dumps([pid,reservation,stay]).encode()).hexdigest()
+
+    def schedule_stay(self, pid, reservation, stay, kind, due):
+        if kind not in ('luggage','lock_window','registration_reminder','completion','headcount') or type(due) is not int:
+            raise ValueError()
+        key = self.stay_key(pid,reservation,stay)
+        with closing(self.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute('SELECT 1 FROM closed_stays WHERE k=?',(key,)).fetchone():
+                return False
+            db.execute('INSERT OR REPLACE INTO stay_tasks VALUES (?,?,?)',(key,kind,due))
+            return True
+
+    def due_stays(self, now):
+        with closing(self.connect()) as db:
+            return db.execute('SELECT k,kind,due FROM stay_tasks WHERE due<=? ORDER BY due,k,kind',(now,)).fetchall()
 
     def cursor(self):
         with closing(self.connect()) as db:
