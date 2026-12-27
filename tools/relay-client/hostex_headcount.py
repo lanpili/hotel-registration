@@ -66,8 +66,80 @@ class HostexHeadcount:
         """Return two matching projections, never a raw response or a partial match."""
         return self._snapshot(reservation, stay, property_id)[0]
 
-    def _snapshot(self, reservation, stay, property_id):
-        path = 'reservations/' + segment(stay) + '/custom_fields'
+    def _pending(self, event, kind):
+        if (not isinstance(event, dict) or event.get('type') != kind or type(event.get('id')) is not int
+                or event not in self.queue.pending()):
+            raise Hold()
+
+    def route_order(self, event, property_id, review, confirm_total, alert):
+        """Use an authorized property mapping. Callbacks must be durable and idempotent."""
+        self._pending(event, 'reservation_updated')
+        order = self._order(event['reservation_code'], event['stay_code'], property_id)
+        key = hashlib.sha256(json.dumps([property_id, event['reservation_code'], event['stay_code']]).encode()).hexdigest()
+        status = order.get('status')
+        with closing(self.queue.connect()) as db, db:
+            if status not in ('accepted', 'cancelled'):
+                if not db.execute('SELECT 1 FROM routing_alerts WHERE k=?', (key,)).fetchone():
+                    day = order.get('check_in_date')
+                    if not isinstance(day, str) or not re.fullmatch('[0-9]{4}-[0-9]{2}-[0-9]{2}', day):
+                        day = ''
+                    if alert(property_id, day) is not True:
+                        return False
+                    db.execute('INSERT OR IGNORE INTO routing_alerts VALUES (?)', (key,))
+            else:
+                db.execute('DELETE FROM routing_alerts WHERE k=?', (key,))
+            if status != 'accepted':
+                db.execute('UPDATE registration_history SET complete=0 WHERE property_id=? AND stay=? AND reservation=?',
+                           (property_id,event['stay_code'],event['reservation_code']))
+        if status == 'accepted':
+            pair, _ = self._fields(order)
+            return self.queue.compare_registration(event['id'], pair, review, confirm_total=confirm_total)
+        self.queue.done(event['id'])
+        return True
+
+    def route_message(self, event, property_id, wake):
+        """Wake a trusted inbox, not a sender. Never fetch registration fields for chat."""
+        self._pending(event, 'message_created')
+        cid, mid = event['conversation_id'], event['message_id']
+        thread = self._request('conversations/' + segment(cid) + '?offset=0&limit=50')
+        messages = thread.get('messages')
+        if (thread.get('id') != cid or not isinstance(messages, list) or not 0 < len(messages) < 50
+                or not all(isinstance(m,dict) for m in messages)):
+            raise Hold()
+        found = [m for m in messages if m.get('id') == mid]
+        if len(found) != 1:
+            raise Hold()
+        msg = found[0]
+        if msg.get('sender_role') == 'host':
+            self.queue.done(event['id'])
+            return True
+        if msg.get('sender_role') != 'guest' or not 0 <= time.time() - message_time(msg) < 86400:
+            raise Hold()
+        activities = thread.get('activities')
+        if not isinstance(activities,list) or not all(isinstance(a,dict) for a in activities):
+            raise Hold()
+        bookings = [a for a in activities if a.get('activity_type') == 'reservation']
+        if len(bookings) != 1 or (bookings[0].get('property') or {}).get('id') != property_id:
+            raise Hold()
+        booking = bookings[0]
+        order = self._order(booking.get('reservation_code'), None, property_id, cid)
+        if (not order.get('guest_name') or order['guest_name'] != (thread.get('guest') or {}).get('name')
+                or not all(order.get(k) and order[k] == booking.get(k) for k in ('check_in_date','check_out_date'))):
+            raise Hold()
+        status = order.get('status')
+        receipt = hashlib.sha256(json.dumps([cid,mid]).encode()).hexdigest()
+        with closing(self.queue.connect()) as db, db:
+            if not db.execute('SELECT 1 FROM chat_receipts WHERE k=?',(receipt,)).fetchone():
+                if wake(cid,mid,status if status in ('accepted','cancelled') else 'manual') is not True:
+                    return False
+                db.execute('DELETE FROM chat_receipts WHERE stamp<?',(time.time()-7*86400,))
+                db.execute('INSERT OR IGNORE INTO chat_receipts VALUES (?,?)',(receipt,time.time()))
+        self.queue.done(event['id'])
+        return True
+
+    def _order(self, reservation, stay, property_id, cid=None):
+        if stay is not None:
+            segment(stay)
         segment(reservation)
         if type(property_id) is not int or property_id < 1:
             raise Hold()
@@ -78,10 +150,18 @@ class HostexHeadcount:
         if (not isinstance(rows, list) or len(rows) >= 100 or page.get('total', len(rows)) != len(rows)
                 or not all(isinstance(row, dict) for row in rows)):
             raise Hold()
-        found = [row for row in rows if row.get('reservation_code') == reservation and row.get('stay_code') == stay]
+        found = [row for row in rows if row.get('reservation_code') == reservation and (row.get('stay_code') == stay if stay is not None else row.get('conversation_id') == cid)]
         if len(found) != 1 or found[0].get('property_id') != property_id:
             raise Hold()
-        order = found[0]
+        return found[0]
+
+    def _snapshot(self, reservation, stay, property_id):
+        return self._fields(self._order(reservation, stay, property_id))
+
+    def _fields(self, order):
+        if order.get('status') != 'accepted':
+            raise Hold()
+        path = 'reservations/' + segment(order['stay_code']) + '/custom_fields'
         identity = {k: order.get(k) for k in BINDING if k not in FIELDS}
 
         def project(data):
@@ -150,6 +230,19 @@ class HostexHeadcount:
                 db.execute('INSERT INTO confirmed_totals VALUES (?,?)', (event_id, stay_binding(after, time.time())))
             db.execute('UPDATE headcount_writes SET state=? WHERE event_id=?', (state, event_id))
         return state
+
+
+CANCELLED_REPLIES={
+ 'hours':('通常入住时间为日本时间16:00起，退房时间为11:00前。原订单已取消，以上仅供参考。','一般入住時間為日本時間16:00起，退房時間為11:00前。原訂單已取消，以上僅供參考。','通常は日本時間16:00からチェックイン、11:00までにチェックアウトです。元のご予約はキャンセル済みですので、ご参考までにご案内いたします。','Standard check-in starts at 16:00 and check-out is by 11:00 Japan time. This is general information only; the original reservation is cancelled.','일반 체크인은 일본 시간 16:00부터, 체크아웃은 11:00까지입니다. 기존 예약은 취소된 상태이며 참고용 안내입니다.'),
+ 'rebook':('如需重新预订，请在原预订平台选择日期，查看实时空房并提交新预订。原订单不会自动恢复。','如需重新預訂，請在原預訂平台選擇日期，查看即時空房並提交新預訂。原訂單不會自動恢復。','再予約をご希望の場合は、元の予約サイトで日程と空室をご確認のうえ、新たにご予約ください。元の予約は自動的には復旧しません。','To book again, please select your dates and check availability on the original booking platform. A new reservation is needed; the old one will not be reinstated automatically.','다시 예약하시려면 기존 예약 플랫폼에서 날짜와 잔여 객실을 확인하고 새로 예약해 주세요. 기존 예약은 자동 복구되지 않습니다.'),
+ 'thanks':('谢谢您的联系，期待下次有机会接待您！','謝謝您的聯絡，期待下次有機會接待您！','ご連絡ありがとうございます。またの機会をお待ちしております。','Thank you for getting in touch. We hope to welcome you another time!','연락해 주셔서 감사합니다. 다음에 모실 수 있기를 바랍니다!')}
+
+def cancelled_draft(topic, language):
+    """Draft only. No authority to send, access a property or restore a booking."""
+    languages = ('zh', 'tw', 'ja', 'en', 'ko')
+    if topic not in CANCELLED_REPLIES or language not in languages:
+        raise Hold()
+    return CANCELLED_REPLIES[topic][languages.index(language)]
 
 
 def number(text,signatures=()):

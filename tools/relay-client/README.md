@@ -1,8 +1,10 @@
-# Hotel relay inbox · 4.2.3
+# Hotel relay inbox · 4.2.4
 
-网站、后台三语说明与参考客户端按版本绑定。v4.2.3 仅配套 `relay-client-4.2.3.zip`，不查询独立更新源。升级网站后重新复制说明，先备份外部配置和队列，隔离核对版本、演练后再切换；不要覆盖定制机器人、清空历史或重复运行。
+**4.2.4**：订单取消本身静默，异常状态提醒人工复核。取消后的新客人消息仍可通知并唤醒 AI。仅一般入住退房时间、重新预订方法和简单致谢允许授权模板回复；其他事项交房东。参考客户端不直接发送消息。
 
-### 4.2.3 · Same-version installation and upgrade
+网站、后台三语说明与参考客户端按版本绑定。v4.2.4 仅配套 `relay-client-4.2.4.zip`，不查询独立更新源。升级网站后重新复制说明，先备份外部配置和队列，隔离核对版本、演练后再切换；不要覆盖定制机器人、清空历史或重复运行。
+
+### 4.2.4 · Same-version installation and upgrade
 
 Use the ZIP in the matching website release; read `relay_client.CLIENT_VERSION` before enabling anything. Back up the private settings and queue while stopped. Test on a disposable home with synthetic data and no message or write credentials. Keep the previous code and matching queue snapshot for rollback. Preserve processed events and outbound ledgers across upgrades. Never replay an uncertain write. Do not run the reference poller alongside another consumer. This is a library and example receiver, not a hosted AI or a replacement for a customized responder.
 
@@ -66,7 +68,22 @@ The website does not install this consumer. Never issue a reply for a draft. The
 
 `HostexHeadcount.update` is disabled by default with no approved channels. Leave it disabled unless the channel is verified Hostex-only. It requires separate human authorization, confirmation evidence and a site resync checker. Never reduce an existing registration, change an OTA booking or assume a write succeeded. Escalate any Hold or ambiguous outcome manually; do not retry a write. Test with isolated fixtures (`test_relay420.py`) before considering separately authorized cutover.
 
-### Reservation consumer (external robot, no sending)
+### 4.2.4: independent order and guest-message handling
+
+Use `HostexHeadcount(queue, token)` with a trusted property ID from your own mapping, not an ID supplied by the feed. The transport is read-only by default. For a validated pending event:
+
+```python
+if event['type'] == 'reservation_updated':
+    adapter.route_order(event, property_id, review, confirm_total, alert)
+elif event['type'] == 'message_created':
+    adapter.route_message(event, property_id, wake)
+```
+
+On an accepted order, `review` and `confirm_total` are the same callbacks as for `compare_registration`. Cancellation is silent: stop reviewing this stay, retain history and invalidate stale registration work. Do not cancel guest chat. Other states call `alert(property_id, arrival_day)` once per unresolved episode. Failed identity checks are not cancellations. On Hold or failed reads, retain the task, retry reads with bounded backoff and escalate unresolved errors. Do not treat a failed read as an empty inbox.
+
+`wake(cid, mid, status)` must durably queue owner notification and AI review. Only return True after persistence. All callbacks must be idempotent across crashes. Use one consumer and one outbound ledger. Re-read the exact latest thread, stay, sender, fresh status, authority and manual holds before any reply. For `manual`, never send. For `cancelled`, only a single low-risk intent permits a `cancelled_draft(topic, language)` suggestion: hours, rebook or thanks, in zh/tw/ja/en/ko. Confirm the example hours (16:00–11:00 Japan time) match your property or disable that topic. No prices, refunds, complaints, mixed topics, booking restoration, bag storage, credentials, registration links or edits. Escalate these to the owner. `send-cancelled` denotes a separately authorized external action, not a command in this library. Verify the exact outbound message by readback. Do not retry an uncertain send. The poller does not itself contact guests or notify an owner.
+
+### Legacy reservation consumer (accepted orders only; no sending)
 
 Import `relay_client` from this directory in the trusted single consumer. Run under the same private account and umask. On startup, wake and periodically (even on HTTP 304), process `reservation_updated` items from `queue.pending()`:
 

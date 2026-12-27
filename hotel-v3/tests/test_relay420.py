@@ -196,8 +196,79 @@ class HeadcountAdapter(RelayFixture):
                                                   hostex_only_channels={'hostex_direct'})
         patch('time.time', return_value=1150).start()
 
+
+    def test_cancel_silent_no_fields(self):
+        self.queue.store([EVENT])
+        row = projection(0, status='cancelled', custom_fields=None)
+        self.responses(dict(reservations=[row]))
+        self.assertTrue(self.adapter.route_order(EVENT,42,self.review,self.review,self.review))
+        self.review.assert_not_called()
+        self.assertEqual(self.queue.pending(),[])
+        self.assertEqual(self.https.return_value.request.call_count,1)
+
+    def test_unusual_status_alert_once(self):
+        for i in (1,2):
+            event=dict(EVENT,id=i)
+            self.queue.store([event]); self.responses(dict(reservations=[projection(0,status='pending')]))
+            self.assertTrue(self.adapter.route_order(event,42,None,None,self.review))
+        self.review.assert_called_once_with(42,'2099-01-01')
+
+    def test_failed_alert_keeps_task(self):
+        self.queue.store([EVENT]); self.responses(dict(reservations=[projection(0,status='other')]))
+        self.assertFalse(self.adapter.route_order(EVENT,42,None,None,Mock(return_value=False)))
+        self.assertEqual(self.queue.pending(),[EVENT])
+
+    def test_active_reads_both_fields(self):
+        self.queue.store([EVENT]); self.responses(*self.pair(projection(0)))
+        self.assertTrue(self.adapter.route_order(EVENT,42,self.review,self.review,self.review))
+        self.review.assert_not_called()
+        self.assertEqual(self.https.return_value.request.call_count,2)
+
+    def test_cancelled_chat_and_echo(self):
+        self.prepare_update(3)
+        event=dict(type='message_created',conversation_id='demo.42',message_id='m2',id=3,timestamp=1100)
+        order=dict(self.before,status='cancelled',custom_fields=None,number_of_guests=0)
+        self.queue.store([event]); self.responses(self.thread,dict(reservations=[order]))
+        self.assertTrue(self.adapter.route_message(event,42,self.review))
+        self.review.assert_called_once_with('demo.42','m2','cancelled')
+        self.assertTrue(all(c.args[0]=='GET' for c in self.https.return_value.request.call_args_list))
+        echo=dict(event,id=4,message_id='m1'); self.queue.store([echo]); self.responses(self.thread)
+        self.assertTrue(self.adapter.route_message(echo,42,self.review))
+        self.review.assert_called_once()
+
+    def test_cancelled_chat_retry_and_duplicate(self):
+        self.prepare_update(3)
+        wake = Mock(side_effect=[False, True, True])
+        for idx, expected in [(3,False),(3,True),(4,True)]:
+            e=dict(type='message_created',conversation_id='demo.42',message_id='m2',id=idx,timestamp=1100)
+            self.queue.store([e]);self.responses(self.thread,dict(reservations=[dict(self.before,status='cancelled')]))
+            self.assertIs(self.adapter.route_message(e,42,wake),expected)
+        self.assertEqual(wake.call_count,2)
+
+    def test_cancellation_disables_pending_review(self):
+        self.prepare_update(3)
+        e=dict(EVENT,id=3); self.queue.store([e]);self.responses(dict(reservations=[dict(self.before,status='cancelled')]))
+        self.assertTrue(self.adapter.route_order(e,42,None,None,None))
+        with closing(self.queue.connect()) as db:
+            self.assertEqual(db.execute('SELECT peak FROM registration_history').fetchone(),(3,))
+            with self.assertRaises(self.module.Hold):self.writer._candidate(db,2,self.before)
+
+    def test_cancelled_chat_mismatch(self):
+        self.prepare_update(3)
+        event=dict(type='message_created',conversation_id='demo.42',message_id='m2',id=3,timestamp=1100)
+        self.queue.store([event]); self.responses(self.thread,dict(reservations=[dict(self.before,status='cancelled',conversation_id='other')]))
+        with self.assertRaises(self.module.Hold):self.adapter.route_message(event,42,self.review)
+        self.review.assert_not_called()
+
+    def test_closed_topics(self):
+        for lang in ('zh','tw','ja','en','ko'):
+            for topic in ('hours','rebook','thanks'):
+                self.assertTrue(self.module.cancelled_draft(topic,lang))
+        for topic in ('refund','lock','registration','complaint','mixed'):
+            with self.assertRaises(self.module.Hold):self.module.cancelled_draft(topic,'zh')
+
     def test_binding_and_language(self):
-        self.assertEqual(r.CLIENT_VERSION, '4.2.3')
+        self.assertEqual(r.CLIENT_VERSION, '4.2.4')
         for word in ['实际入住的确是3人','是的，3人','我們實際入住三位','Yes, 3 people','はい、3名です。','네, 3명입니다']:
             self.assertEqual(self.module.number(word), 3, word)
         for word in ['大概3人','3人？','3人另有小孩','3人\n\nUnknown','3 adults','3人或4人']:

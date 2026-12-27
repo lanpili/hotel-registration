@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-CLIENT_VERSION = '4.2.3'
+CLIENT_VERSION = '4.2.4'
 
 
 def unique_object(pairs):
@@ -107,6 +107,8 @@ class Queue:
         db.execute('CREATE TABLE IF NOT EXISTS headcount_writes('
                    'event_id INTEGER PRIMARY KEY, reply TEXT UNIQUE, state TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS confirmed_totals(event_id INTEGER PRIMARY KEY, binding TEXT NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS chat_receipts(k TEXT PRIMARY KEY, stamp REAL NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS routing_alerts(k TEXT PRIMARY KEY)')
         db.execute('CREATE TABLE IF NOT EXISTS recheck(id INTEGER PRIMARY KEY, due REAL)')
         return db
 

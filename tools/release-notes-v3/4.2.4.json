@@ -1,0 +1,1 @@
+{"zh": "同步三语机器人说明和参考客户端。订单取消静默处理，异常状态提醒复核；取消后新消息仍可唤醒 AI，低风险回复仅限授权模板。网站升级不会替换外部机器人。", "ja": "キャンセル自体は通知せず、異常状態は確認を依頼。キャンセル後の新着通知と限定返信の手順を追加。外部ボットは別途更新してください。", "en": "Silent cancellations, abnormal status alerts and independent guest message handling after cancellation. Restricted reply templates. Update the external responder separately."}
