@@ -27,6 +27,12 @@ class Panel(unittest.TestCase):
             brief=html.unescape(page.split('id="ai-brief"',1)[1].split('>',1)[1].split('</textarea>',1)[0])
             for word in [warning,'Hostex API','100','7','{{cf.registration_link}}','message_created','reservation_updated','429','503','registration_status','registration_progress','registration_remaining','15','floor','high','timestamp','304','conversation_id','message_id','stay_code','reservation_code','property_id','partial','{"url":"https://site.invalid/hotel/'+marker+'"}']:
                 self.assertIn(word,brief)
+            checks={'zh':('立即唤醒','自动回复','单个会话','每 10 分钟','禁止真实发送','回复判断'),
+                    'ja':('即座に起動','自動返信','一つの会話','10分ごと','実送信禁止','返信可否'),
+                    'en':('immediately wake','automatic replies','one thread','every 10 minutes','no live sends','reply decision')}
+            for word in (*checks[lang], 'demo.42', 'conversation_id + message_id'):
+                self.assertIn(word,brief)
+            self.assertNotIn('通知只用于提醒',brief)
             self.assertEqual(brief.split('events[]:\n')[1].splitlines(), [
                 '{"id":int,"type":"message_created","conversation_id":str,"message_id":str,"timestamp":int}',
                 '{"id":int,"type":"reservation_updated","timestamp":int,"reservation_code":str,"stay_code":str}',

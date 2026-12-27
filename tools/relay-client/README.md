@@ -66,7 +66,7 @@ Supply both callbacks yourself. `lookup_verified` must read Hostex directly on *
 * Only an increase invokes `record_review(event_id, property_id, stay_code, old_progress, new_progress)` with progress strings. Persist a review candidate, **not a reply**; verify dates, names and actual registrations separately. Return literal `True` only after durable success. Deduplicate externally by relay/event ID across crash retries; serialize work per stay and retry failures before newer work.
 * `True` from comparison means SQLite committed the observation and retired the event together. Do not call `done` separately. On `False` or exception, retry with backoff and a new lookup; escalate persistent failures. Missing or inconsistent fields never advance state. The receiver does not run this consumer.
 
-Optional wake: watch the empty local `wake` file for creation or timestamp changes and schedule a fixed `pending` check. No remote data enters a command. Also check on consumer startup and periodically; signals may coalesce or be missed.
+For immediate processing, connect the existing inbox workflow. Keep dots in IDs such as `demo.42`, isolate individual failures and retry separately. Reconcile with Hostex every 10 minutes through the same deduplicating handler. Test receipt through reply decision with synthetic messages and live sending disabled. The wake file signals pending work, not permission to send. For example, watch the empty local `wake` file for creation or timestamp changes and schedule a fixed `pending` check. No remote data enters a command. Also check on consumer startup and periodically; signals may coalesce or be missed.
 
 ## Delivery and recovery
 
