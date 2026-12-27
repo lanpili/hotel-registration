@@ -60,6 +60,66 @@ function hx_api($method,$path,$params=[]){
         cfg=json.loads(next(line for line in html.unescape(page).splitlines() if line.startswith('{"url":')))
         self.assertEqual(cfg,dict(url='https://site.invalid/events-'+suffix+'.txt'))
 
+    def test_passive_status_fragment(self):
+        import sqlite3, time
+        self.get(self.view)
+        q=sqlite3.connect(self.site/'private/hostex.sqlite')
+        self.addCleanup(q.close)
+        now=int(time.time())
+        q.executemany('INSERT INTO managed VALUES(?,?,1,?)', [('hidden-'+x,'private',now+3600) for x in ('a','b','c')]+[('expired','private',now-5)])
+        q.executemany('INSERT INTO link_checks VALUES(?,?)',[('hidden-a',now),('hidden-b',now-86401),('expired',now)])
+        q.execute("INSERT INTO jobs(stay,reservation,due) VALUES('hidden-c','private',0)")
+        q.commit()
+        before=list(q.iterdump())
+        for code in ('zh','ja','en'):
+            html=self.get('hx_status=1&lang='+code)
+            self.assertTrue('data-hx-pending="1"' in html and '1 / 3' in html)
+            for text in ('hidden-a','hidden-c','<form','<script','csrf','https://','fake','ai-brief'):
+                self.assertNotIn(text,html)
+        self.assertEqual(before,list(q.iterdump()))
+        self.assertFalse((self.site/'called').exists())
+        self.php("session_start();$_SESSION=[];")
+        self.assertEqual(self.get('hx_status=1'),'')
+
+    @unittest.skipUnless(os.environ.get('CHROMIUM'),'Chromium not configured')
+    def test_live_status_refresh_keeps_unsaved_form(self):
+        import sqlite3
+        from playwright.sync_api import sync_playwright
+        self.get(self.view)
+        q=sqlite3.connect(self.site/'private/hostex.sqlite')
+        self.addCleanup(q.close)
+        q.executemany('INSERT INTO jobs(stay,reservation,due) VALUES(?,?,0)',[(str(i),'secret',) for i in range(12)])
+        q.commit()
+        url='https://site.invalid/nested/admin.php?'
+        calls=[]
+        def serve(route):
+            req=route.request
+            self.assertEqual(req.method,'GET')
+            if req.url==url+self.view:
+                return route.fulfill(content_type='text/html; charset=utf-8',body=self.get(self.view+'&lang=zh'))
+            if req.url==url+'hx_status=1':
+                calls.append(req.url)
+                return route.fulfill(content_type='text/html; charset=utf-8',body=self.get('hx_status=1'))
+            route.abort()
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.environ['CHROMIUM'])
+            page=browser.new_page(viewport={'width':375,'height':810})
+            page.route('**/*',serve)
+            page.goto(url+self.view)
+            self.assertEqual(page.locator('[data-hx-pending="12"]').count(),1)
+            page.fill('.hx-panel [name=stay]','keep-me')
+            q.executescript('DELETE FROM jobs WHERE rowid<=4;UPDATE scan_progress SET succeeded=4;')
+            page.wait_for_timeout(5800)
+            self.assertEqual(len(calls),1)
+            self.assertEqual(page.locator('[data-hx-pending="8"]').count(),1)
+            self.assertIn('预计',page.inner_text('#hx-eta'))
+            self.assertEqual(page.input_value('.hx-panel [name=stay]'),'keep-me')
+            q.executescript('DELETE FROM jobs;UPDATE scan_progress SET succeeded=12;')
+            page.wait_for_selector('[data-hx-pending="0"]',timeout=7000)
+            self.assertEqual(page.inner_text('#hx-eta'),'')
+            self.assertFalse((self.site/'called').exists())
+            browser.close()
+
     def test_save_then_sync(self):
         self.assertIn('data-hx-result="hostex_progress"',self.get(self.view))
         self.assertFalse((self.site/'called').exists())

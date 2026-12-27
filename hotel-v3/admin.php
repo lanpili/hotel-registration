@@ -13,13 +13,28 @@ function registration_module(string $name):void {
         require_once __DIR__.'/hostex.php';
         require_once __DIR__.'/hostex_sync.php';
         require_once __DIR__.'/hostex_panel.php';
-    }else{
-        require_once __DIR__.'/sandbox.php';
-        require_once __DIR__.'/sandbox_panel.php';
     }
 }
 header('Cache-Control: no-store');
 header('Referrer-Policy: no-referrer');
+// Return only aggregate status. Never run normal page maintenance or a sync here.
+if (isset($_GET['hx_status'])) {
+    if ($_SERVER['REQUEST_METHOD']!=='GET' || !in_array($_SERVER['HTTPS']??'',['on','1'],true) || !admin()) {
+        http_response_code(403);exit;
+    }
+    session_write_close();
+    header('Content-Type: text/html; charset=utf-8');
+    header('X-Content-Type-Options: nosniff');
+    registration_module('hostex');
+    try {
+        if (empty(hx_config()['enabled'])) { http_response_code(409);exit; }
+        $reader=new SQLite3(PRIVATE_DIR.'/hostex.sqlite',SQLITE3_OPEN_READONLY);
+        $reader->enableExceptions(true);
+        $reader->busyTimeout(500);
+        hx_status_fragment(hx_health($reader));
+    } catch (Throwable) { http_response_code(503); }
+    exit;
+}
 $message='';$error=false;
 $view=$_GET['view']??'records';
 if(!in_array($view,['records','deleted','edit','hotels','settings','backup','update','password','integration','audit'],true)){
@@ -88,7 +103,8 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     ['at'=>date('c'),'id'=>(int)$id]);
                 header('Location: admin.php?view=integration',true,303);exit;
             }
-            if(is_string($action) && preg_match('/^(hostex|sandbox|relay)_/', $action,$match)){
+            if(is_string($action) && str_starts_with($action,'sandbox_')){http_response_code(410);exit;}
+            if(is_string($action) && preg_match('/^(hostex|relay)_/', $action,$match)){
                 $module=$match[1];
                 $view='integration';
                 if(!in_array($_SERVER['HTTPS']??'',['on','1'],true))throw new RuntimeException('HTTPS required');
@@ -97,7 +113,6 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     switch ($module) {
                         case 'hostex': hostex_admin($action); break;
                         case 'relay': relay_admin($action); break;
-                        case 'sandbox': sandbox_admin($action); break;
                     }
                 }catch(Throwable $failure){
                     throw new RuntimeException(desk_text('操作未完成，请检查配置和输入。','設定と入力内容を確認してください。','Action failed. Check settings and input.'));
@@ -507,7 +522,6 @@ $linkBase=hotel_url(['id'=>$defaultHotelId===0?0:-1,'slug'=>'']);
 <form class="settings-logout" method="post" action="admin.php"><?= csrf_field() ?><input type="hidden" name="action" value="logout"><button class="secondary"><?= e(t('退出登录')) ?></button></form>
 <?php elseif($view==='integration'): ?>
 <?php if(in_array($_SERVER['HTTPS']??'',['on','1'],true)): ?>
-<div id="module-sandbox"><?php registration_module('sandbox'); sandbox_panel(); ?></div>
 <div id="module-hostex"><?php registration_module('hostex'); hostex_panel(); ?></div>
 <div id="module-relay"><?php relay_panel(); ?></div>
 <?php if(integration_enabled('api') && ($credentials=rows('SELECT id,created_at FROM integration_tokens WHERE revoked_at IS NULL ORDER BY id'))): ?>

@@ -229,6 +229,53 @@ class Sync(test_guest.Site):
         self.assertTrue((self.root/'field').exists())
         self.assertEqual(q.execute('select sum(attempts) from jobs').fetchone()[0],0)
 
+    def seed_backlog(self, count):
+        self.worker()
+        q=self.queue()
+        q.executemany('INSERT INTO jobs(stay,reservation,due) VALUES(?,?,0)',
+                      [(f'job{i}',f'R{i}') for i in range(count)])
+        q.commit()
+        transport=self.root/'hostex.php'
+        transport.write_text(transport.read_text().replace("$data=json_decode(file_get_contents('remote'),true);", """
+            if(file_exists('limited')) throw new RuntimeException('hostex_http_429');
+            if(isset($params['reservation_code']) && str_starts_with($params['reservation_code'],'R')){
+                $r=$params['reservation_code'];$s='job'.substr($r,1);
+                return ['reservations'=>[['reservation_code'=>$r,'stay_code'=>$s,'property_id'=>42,
+                  'status'=>'accepted','check_in_date'=>'2099-01-01','check_out_date'=>'2099-01-03','number_of_guests'=>1]]];
+            }
+            if(preg_match('~^reservations/(job[0-9]+)/custom_fields$~',$path,$m)){
+                if($method==='PATCH')file_put_contents($m[1],json_encode($params));
+                return is_file($m[1])?json_decode(file_get_contents($m[1]),true):['custom_fields'=>null];
+            }
+            $data=json_decode(file_get_contents('remote'),true);"""))
+        (self.root/'calls').write_text('')
+        return q
+
+    def test_cli_drains_backlog_without_browser(self):
+        q=self.seed_backlog(124)
+        q.executescript("INSERT INTO jobs(stay,reservation,due,attempts) VALUES('later','wait',9999999999,2)")
+        status=self.worker()
+        self.assertEqual(status['pending'],1)
+        self.assertEqual(q.execute('SELECT stay,attempts FROM jobs').fetchall(),[('later',2)])
+        self.assertEqual((self.root/'calls').read_text().count('PATCH'),124)
+        self.assertEqual(q.execute('SELECT COUNT(*) FROM link_checks WHERE stay LIKE \'job%\'').fetchone(),(124,))
+        for stay,token in self.db.execute("SELECT order_id,token FROM invitations WHERE order_id LIKE 'job%'"):
+            self.assertEqual(json.loads((self.root/stay).read_text())['custom_fields']['registration_link'],
+                             'https://site.invalid/stay/?r='+token)
+        (self.root/'calls').write_text('')
+        self.worker()
+        self.assertEqual((self.root/'calls').read_text(),'')
+
+    def test_burst_stops_on_throttle(self):
+        q=self.seed_backlog(25)
+        (self.root/'limited').touch()
+        status=self.worker()
+        self.assertEqual(len((self.root/'calls').read_text().splitlines()),1)
+        self.assertEqual(status['pending'],25)
+        self.assertEqual(status['last_error'],'hostex_http_429')
+        self.assertEqual(q.execute('SELECT sum(attempts) FROM jobs').fetchone(),(1,))
+        self.assertGreater(status['next_retry'],status['last_worker'])
+
     def test_cli_heartbeat(self):
         self.assertEqual(self.hook(),200)
         q=self.queue()

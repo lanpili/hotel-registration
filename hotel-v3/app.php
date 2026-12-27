@@ -24,20 +24,19 @@ function invalid_guest_link(bool $isSubmission): never {
 }
 $isGuestEntry=in_array($scriptName,['index.php','index','submit.php','submit'],true);
 $isSubmission=in_array($scriptName,['submit.php','submit'],true);
-if($isGuestEntry && (array_key_exists('o',$_GET)||array_key_exists('o',$_POST)||isset($_FILES['o']))){
+if($isGuestEntry && (array_key_exists('o',$_GET)||array_key_exists('o',$_POST)||isset($_FILES['o'])
+    ||array_key_exists('demo',$_GET)||array_key_exists('demo',$_POST)||isset($_FILES['demo']))){
     header('Referrer-Policy: no-referrer');
     header('X-Robots-Tag: noindex, nofollow, noarchive');
     header('Cache-Control: private, no-store');
     invalid_guest_link($isSubmission);
 }
-$isDemo=$isGuestEntry&&(array_key_exists('demo',$_GET)||array_key_exists('demo',$_POST));
-if($isDemo)require_once __DIR__.'/sandbox.php';
-if(!defined('REG_API')&&!$isDemo){
+if(!defined('REG_API')){
 session_name('hotel_v3');
 session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off', 'path' => '/']);
 session_start();
 }
-define('PRIVATE_DIR',$isDemo?sandbox_guest_dir($scriptName):__DIR__.'/private');
+define('PRIVATE_DIR',__DIR__.'/private');
 define('FILE_DIR',PRIVATE_DIR.'/files');
 define('DB_FILE',PRIVATE_DIR.'/hotel.sqlite');
 require_once __DIR__ . '/registration_tokens.php';
@@ -57,7 +56,6 @@ if($dbExisted&&$existingTables>0&&!$installed){
     $uiLanguage=is_string($_GET['lang']??null)?$_GET['lang']:($_SESSION['lang']??'zh');
     exit($uiLanguage==='ja'?'既存のデータベースが見つかりました。新規インストールでは旧データを移行・上書きしません。空のディレクトリにインストールしてください。':'检测到已有数据库。全新安装不会迁移或覆盖旧数据，请在新的空目录中安装。');
 }
-if(!$installed&&$isDemo)sandbox_invalid();
 if(!$installed){
     $db->exec('BEGIN IMMEDIATE');
     $initializedWhileWaiting=(int)$db->querySingle("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='app_meta'");
@@ -86,7 +84,6 @@ if(!preg_match('/\A[1-9][0-9]*\z/',$schemaValue)){
     exit($uiLanguage==='ja'?'データベースのスキーマバージョンを確認できません。':'无法识别数据库结构版本，程序已停止。');
 }
 $currentSchemaVersion=(int)$schemaValue;
-if($isDemo&&$currentSchemaVersion!==APP_SCHEMA_VERSION)sandbox_invalid();
 if($currentSchemaVersion>APP_SCHEMA_VERSION){
     http_response_code(500);
     exit($uiLanguage==='ja'?'このデータベースは新しいプログラムで更新されています。古いプログラムで開かないでください。':'数据库版本高于当前程序版本，请勿用旧程序打开。');
@@ -103,7 +100,7 @@ if($currentSchemaVersion<APP_SCHEMA_VERSION){
         exit($uiLanguage==='ja'?'データベース更新を完了できませんでした。':'数据库升级未完成；请检查升级前的备份后再重试。');
     }
 }
-if (!$isDemo && (PHP_SAPI==='cli' || ($_SERVER['REQUEST_METHOD']??'')==='POST')) {
+if (PHP_SAPI==='cli' || ($_SERVER['REQUEST_METHOD']??'')==='POST') {
     invitation_watch_changes($db);
 }
 $slug=is_string($_GET['hotel']??null)?$_GET['hotel']:(is_string($_POST['hotel']??null)?$_POST['hotel']:'');
@@ -112,20 +109,19 @@ $hotelId=(int)($_GET['hotel_id']??$_POST['hotel_id']??($adminContext?($_SESSION[
 $defaultHotelId=(int)setting('default_hotel_id');
 $currentHotel=$slug!==''?(rows('SELECT * FROM hotels WHERE slug=:slug',['slug'=>$slug])[0]??null):($hotelId? (rows('SELECT * FROM hotels WHERE id=:id',['id'=>$hotelId])[0]??null):($adminContext?null:(rows('SELECT * FROM hotels WHERE id=:id',['id'=>$defaultHotelId])[0]??null)));
 $invitation=null;
-$linkKey=$isDemo?'demo':'r';
-$hasInvitation=$isDemo||array_key_exists('r',$_GET)||array_key_exists('r',$_POST);
+$linkKey='r';
+$hasInvitation=array_key_exists('r',$_GET)||array_key_exists('r',$_POST);
 if($hasInvitation&&$isGuestEntry){
     header('Referrer-Policy: no-referrer');
     header('X-Robots-Tag: noindex, nofollow, noarchive');
     header('Cache-Control: private, no-store');
-    $linkCode=$isDemo?basename(PRIVATE_DIR):($isSubmission?($_POST[$linkKey]??null):($_GET[$linkKey]??null));
+    $linkCode=($isSubmission?($_POST[$linkKey]??null):($_GET[$linkKey]??null));
     if(is_string($linkCode)&&$linkCode!==''&&!array_key_exists('hotel',$_GET)&&!array_key_exists('hotel_id',$_GET)
         &&!array_key_exists('hotel_id',$_POST)&&!($isSubmission&&array_key_exists('r',$_GET))){
         $invitation=invitation_resolve($linkCode);
     }
     $currentHotel=$invitation?rows('SELECT * FROM hotels WHERE id=:id AND active=1',['id'=>(int)$invitation['hotel_id']])[0]??null:null;
     if(!$currentHotel){
-        if($isDemo)sandbox_invalid();
         invalid_guest_link($isSubmission);
     }
 }
@@ -149,7 +145,7 @@ $publicForm=in_array($scriptName,['index.php','submit.php','index','submit'],tru
 if($publicForm){
     // Submit in the language of the displayed form, even if another tab changed.
     $lang=guest_language_code($_POST['lang']??null)
-        ??guest_language_code($isDemo?null:($_COOKIE['hotel_guest_lang']??null))
+        ??guest_language_code(($_COOKIE['hotel_guest_lang']??null))
         ??guest_language_code($_GET['lang']??null)
         ??guest_browser_language($_SERVER['HTTP_ACCEPT_LANGUAGE']??'');
     header('Content-Language: '.($lang==='zh'?'zh-CN':$lang));

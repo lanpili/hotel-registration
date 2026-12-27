@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-CLIENT_VERSION = '4.2.6'
+CLIENT_VERSION = '4.2.7'
 
 
 def unique_object(pairs):

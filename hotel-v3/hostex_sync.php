@@ -354,28 +354,33 @@ function hx_drain_dirty(): void {
     }
 }
 
-function hx_run(int $limit, bool $scan=false, bool $manual=false, bool $urgentOnly=false, ?string $retryStay=null): void {
+// Provider-wide errors must not burn the remaining queue's retry budgets.
+function hx_pause_batch(?string $reason): bool {
+    return $reason!==null && preg_match('/^hostex_(?:http_(?:0|401|403|429|5[0-9]{2})|transport)$/D',$reason)===1;
+}
+
+function hx_run(int $limit, bool $scan=false, bool $manual=false, bool $urgentOnly=false, ?string $retryStay=null): bool {
     $config = hx_config();
     if (empty($config['enabled']) || !empty($config['direct'])) {
         if ($retryStay!==null) throw new RuntimeException('hostex_disabled');
-        return;
+        return false;
     }
     $lock = fopen(PRIVATE_DIR.'/hostex.lock','c');
     if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) {
         if ($manual) throw new RuntimeException('hostex_busy');
-        return;
+        return false;
     }
     try {
         // Do not change credentials/mappings between reading a stay and patching it.
         $adminLock = fopen((function_exists('hx_dir') ? hx_dir(true) : PRIVATE_DIR).'/admin.lock','c');
         if (!$adminLock || !flock($adminLock,LOCK_SH|LOCK_NB) || hx_config()!==$config) {
             if ($manual) throw new RuntimeException('hostex_busy');
-            return;
+            return false;
         }
         $q = hx_queue();
         if ($retryStay!==null) {
             hx_retry_known($retryStay,$config);
-            return;
+            return false;
         }
         if ($manual) {
             hx_exec("UPDATE jobs SET attempts=0,due=:now,state='pending' WHERE state='failed'",['now'=>time()]);
@@ -387,19 +392,30 @@ function hx_run(int $limit, bool $scan=false, bool $manual=false, bool $urgentOn
         $deadline = time()+20;
         if ($scan) {
             // Process events first, but reserve capacity for scheduled work.
-            $limit -= hx_process_jobs($config,min(3,$limit),time()+4,true);
+            $urgent=hx_process_jobs($config,min(3,$limit),time()+4,true);
+            if ($urgent===null) return false;
+            $limit -= $urgent;
+            $pause=false;
             $until = min($deadline,time()+4);
             for ($page=0; $page<4 && time()<$until; ++$page) {
-                if (!hx_near_scan($config)) break;
+                if (!hx_near_scan($config,$pause)) break;
             }
+            if ($pause) return false;
             // Bound each pass independently, sharing the same wall-clock budget.
             $pages = [0,0];
             while (time()<$until) {
                 $phase = $q->querySingle('SELECT arrival FROM scan_phase WHERE id=1');
-                if (++$pages[$phase]>16 || !hx_scan($config)) break;
+                if (++$pages[$phase]>16 || !hx_scan($config,$pause)) break;
             }
+            if ($pause) return false;
         }
-        hx_process_jobs($config,$limit,$deadline,$urgentOnly);
+        if (hx_process_jobs($config,$limit,$deadline,$urgentOnly)===null) return false;
+        // Only a scheduled worker consumes this hint. Never restart a finished scan.
+        if (!$scan || $manual) return false;
+        $now=time();
+        return (bool)$q->querySingle("SELECT EXISTS(SELECT 1 FROM jobs WHERE state='pending' AND due<=$now)
+            OR EXISTS(SELECT 1 FROM scan WHERE due<=$now)
+            OR EXISTS(SELECT 1 FROM near_scan WHERE due<=$now)");
     } finally {
         fclose($lock);
     }
@@ -447,7 +463,7 @@ function hx_next_full(int $now): int {
 }
 
 // Independent cursor: a throttled annual page must not block imminent arrivals.
-function hx_near_scan(array $config): bool {
+function hx_near_scan(array $config, bool &$pause=false): bool {
     $scan = hx_queue()->querySingle('SELECT * FROM near_scan WHERE id=1',true);
     if ($scan['due']>time()) return false;
     $start = new DateTimeImmutable($scan['first_day'] ?: 'today',new DateTimeZone('Asia/Tokyo'));
@@ -465,6 +481,7 @@ function hx_near_scan(array $config): bool {
         }
         return $more;
     } catch (Throwable $e) {
+        $pause=hx_pause_batch($e->getMessage());
         hx_exec('UPDATE near_scan SET failures=failures+1,due=:due,near_error=:error',
             ['due'=>time()+min(1800,60*2**min(5,$scan['failures'])),'error'=>hx_reason($e,'hostex_scan')]);
         return false;
@@ -473,7 +490,7 @@ function hx_near_scan(array $config): bool {
 
 // A 3.7.0 offset belongs to the entire year, never to a single window.
 // Pin both boundaries before I/O; a retry after midnight must use the same page.
-function hx_scan(array $config): bool {
+function hx_scan(array $config, bool &$pause=false): bool {
     $q = hx_queue();
     $scan = $q->querySingle('SELECT * FROM scan JOIN scan_progress USING(id) JOIN scan_phase USING(id) WHERE id=1',true);
     if ($scan['due']>time()) return false;
@@ -520,15 +537,22 @@ function hx_scan(array $config): bool {
         }
         return !$done;
     } catch (Throwable $e) {
+        $pause=hx_pause_batch($e->getMessage());
         hx_exec('UPDATE scan_progress SET scan_error=:error',['error'=>hx_reason($e,'hostex_scan')]);
         hx_exec('UPDATE scan SET failures=failures+1,due=:due',['due'=>time()+min(1800,60*2**min(5,$scan['failures']))]);
         return false;
     }
 }
 
-function hx_health(): array {
-    $q = hx_queue();
+function hx_health(?SQLite3 $q=null): array {
+    $q ??= hx_queue();
+    $now=time();
+    $today=(new DateTimeImmutable('today',new DateTimeZone('Asia/Tokyo')))->getTimestamp();
     $health = $q->querySingle("SELECT last_scan,last_success,last_near,
+        (SELECT COUNT(*) FROM managed WHERE expires>$now) AS linked,
+        (SELECT COUNT(*) FROM managed JOIN link_checks USING(stay) WHERE expires>$now AND checked>=$today) AS verified_today,
+        (SELECT COUNT(*) FROM jobs WHERE state='pending' AND due<=$now) AS ready,
+        (scan_progress.first_day<>'') AS full_scanning,
         (SELECT coalesce(max(checked),0) FROM link_checks) AS last_verified,near_scan.due AS next_near,scan.due AS next_full,
         scan.failures+near_scan.failures AS scan_failures, (SELECT last_worker FROM worker_health WHERE id=1) AS last_worker,
         succeeded,(scan_progress.first_day<>'' OR near_scan.first_day<>'') AS scanning,
@@ -545,7 +569,7 @@ function hx_health(): array {
     return $health;
 }
 
-function hx_process_jobs(array $config, int $limit, int $deadline, bool $urgentOnly): int {
+function hx_process_jobs(array $config, int $limit, int $deadline, bool $urgentOnly): ?int {
     $q = hx_queue();
     for ($i=0; $i<$limit && time()<$deadline; ++$i) {
         // Every fourth slot preserves progress for older work during event bursts.
@@ -554,7 +578,7 @@ function hx_process_jobs(array $config, int $limit, int $deadline, bool $urgentO
         $filter = $urgentOnly ? 'AND stay IN (SELECT stay FROM webhook_priority)' : '';
         $job = $q->querySingle("SELECT * FROM jobs WHERE state='pending' {$filter} AND due<=".time()." ORDER BY {$priority}due,rowid LIMIT 1",true);
         if (!$job) break;
-        hx_process_one($job,$config);
+        if (hx_pause_batch(hx_process_one($job,$config))) return null;
     }
     return $i;
 }

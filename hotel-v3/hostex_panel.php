@@ -174,6 +174,48 @@ function hx_cron_arg(string $path): string {
     return preg_match('~\A/[a-zA-Z0-9_./-]+\z~',$path) ? $path : "'".str_replace("'", "'\\''", $path)."'";
 }
 
+function hx_status_fragment(array $health): void {
+    global $lang;
+    $tr=static fn($zh,$ja,$en)=>e(match ($lang) {'ja'=>$ja,'en'=>$en,default=>$zh});
+    $pending=(int)$health['pending'];
+    $issue=$health['failed'] || $health['scan_failures'];
+    $phase=match(true){
+        (bool)$issue=>$tr('有失败任务或核对异常','失敗または照合エラーあり','Check errors below'),
+        $health['scanning']=>$tr('正在核对订单','予約を照合中','Scanning reservations'),
+        $pending && !$health['ready']=>$tr('等待重试','再試行待ち','Waiting to retry'),
+        $pending>0=>$tr('有待同步任务','同期待ちあり','Queued for sync'),
+        !$health['last_scan']=>$tr('等待首次全量核对','初回の全件照合待ち','Awaiting first full scan'),
+        default=>$tr('暂无待同步任务','処理待ちなし','Queue empty'),
+    };
+    ?>
+    <div class="hx-overview" data-hx-pending="<?= $pending ?>" data-hx-success="<?= (int)$health['succeeded'] ?>" data-hx-estimate="<?= (int)($pending && !$issue && !$health['scanning'] && $health['ready']===$pending) ?>">
+      <strong><?= $phase ?></strong> · <?= $tr('待同步','処理待ち','Pending') ?> <b><?= $pending ?></b>
+      <p><?= $tr('今日已核验链接 / 本站关联的未到期住宿','本日リンク確認済み / 連携中の有効な滞在','Links verified today / unexpired linked stays') ?>：<?= (int)$health['verified_today'] ?> / <?= (int)$health['linked'] ?></p>
+      <small class="help"><?= $tr('按住宿去重，未核验不等于缺失。尚未关联的订单不计入。','滞在単位で集計。未確認は欠落を意味しません。未連携は対象外です。','Unique stays only. Unverified does not mean missing. Unlinked bookings are excluded.') ?></small>
+    </div>
+    <?php
+        $worker=(int)($health['last_worker']??0);
+        $stamp=static fn($time)=>$time?date('Y-m-d H:i:s T',(int)$time):'—'; ?>
+    <p class="help"><?= $tr('CLI 上次运行','CLI 最終実行','Last CLI worker run') ?>: <?= $worker?$stamp($worker):$tr('未知','不明','Unknown') ?><br>
+    <?= $tr('运行时间不代表同步成功。','実行時刻は同期の成功を示すものではありません。','A worker run does not confirm successful sync.') ?></p>
+    <?php if (!$worker || $worker<time()-900): ?>
+    <p role="alert"><?= $tr('最近 15 分钟没有运行记录，请检查 cron。','直近 15 分間に実行記録がありません。cron を確認してください。','No worker run recorded in the last 15 minutes. Check cron.') ?></p>
+    <?php endif; ?>
+    <p class="help"><?= $tr('累计成功任务（非订单数）','成功したタスクの累計（予約数ではありません）','Successful jobs (cumulative, not unique bookings)') ?>: <?= (int)$health['succeeded'] ?> · <?= $tr('待同步','処理待ち','Pending') ?>: <?= (int)$health['pending'] ?> · <?= $tr('失败','失敗','Failed') ?>: <?= (int)$health['failed'] ?> · <?= $tr('核对失败','照合失敗','Scan failures') ?>: <?= (int)$health['scan_failures'] ?></p>
+    <p class="help"><?= $tr('上次全量核对完成','前回の全件照合完了','Last full scan (completed)') ?>: <?= $stamp($health['last_scan']) ?> <?= $health['full_scanning']?$tr('核对中','照合中','Scanning'):'' ?><br>
+    <?= $tr('上次近期核对完成','前回の直近予約の照合完了','Last near-term scan (completed)') ?>: <?= $stamp($health['last_near']??0) ?><br>
+    <?= $tr('下次近期核对','次回の直近予約の照合','Next near-term scan') ?>: <?= $stamp($health['next_near']??0) ?><br>
+    <?= $tr('下次全量核对','次回の全件照合','Next full scan') ?>: <?= $stamp($health['next_full']??0) ?><br>
+    <?= $tr('下次重试','次回の再試行','Next retry') ?>: <?= $stamp($health['next_retry']??0) ?><br>
+    <?= $tr('以上为计划时间，到期后由定时任务处理。','予定時刻以降に定期処理が実行します。','Scheduled times indicate when work is due, not when the worker will run.') ?><br>
+    <?= $tr('上次单笔有效链接核验（非全部订单）','有効なリンクの最終確認（1件）','Latest active link verified (one stay, not full coverage)') ?>: <?= $stamp($health['last_verified']??0) ?><br>
+    <?= $tr('上次任务成功','前回のタスク成功','Last successful job') ?>: <?= $stamp($health['last_success']) ?><br>
+    <?= $tr('上次 Webhook','最終 Webhook','Last webhook') ?>: <?= $stamp($health['last_webhook']) ?></p>
+    <?php if (!empty($health['last_error'])): ?>
+    <p><?= $tr('最近失败原因','直近のエラー','Last error') ?>: <?= $tr(...hx_failure($health['last_error'])) ?></p>
+    <?php endif;
+}
+
 function hostex_panel(): void {
     global $lang;
     $tr=static fn($zh,$ja,$en)=>e(match ($lang) {'ja'=>$ja,'en'=>$en,default=>$zh});
@@ -212,28 +254,12 @@ function hostex_panel(): void {
     <input type="text" name="stay" required maxlength="128" autocomplete="off"></label>
     <button class="secondary" name="action" value="hostex_retry"><?= $tr('单笔重试','1件再試行','Retry stay') ?></button></form>
     <p class="help"><?= $tr('每日核对未来一年内入住的订单（含跨年和长期住宿），自动补写缺失的登记链接。','今後1年以内に到着する予約を毎日照合し、年越し・長期滞在を含め登録リンクの欠落を補います。','Daily checks repair missing links for arrivals over the next year, including long stays and checkouts beyond the year.') ?></p>
-    <?php try {
-        $health=hx_health();
-        $worker=(int)($health['last_worker']??0);
-        $stamp=static fn($time)=>$time?date('Y-m-d H:i:s T',(int)$time):'—'; ?>
-    <p class="help"><?= $tr('CLI 上次运行','CLI 最終実行','Last CLI worker run') ?>: <?= $worker?$stamp($worker):$tr('未知','不明','Unknown') ?><br>
-    <?= $tr('运行时间不代表同步成功。','実行時刻は同期の成功を示すものではありません。','A worker run does not confirm successful sync.') ?></p>
-    <?php if (!$worker || $worker<time()-900): ?>
-    <p role="alert"><?= $tr('最近 15 分钟没有运行记录，请检查 cron。','直近 15 分間に実行記録がありません。cron を確認してください。','No worker run recorded in the last 15 minutes. Check cron.') ?></p>
+    <p class="help"><?= $tr('定时任务遇到积压会连续分批处理。关掉网页也能同步，不用反复点击「立即同步」。','定期処理は滞留時に続けて処理します。ページを閉じても同期します。「今すぐ同期」の連打は不要です。','The scheduled worker continues in batches while work is due, even when this page is closed. No need to press Sync now repeatedly.') ?></p>
+    <div class="help" id="hx-live"><?= $tr('状态快照','状態のスナップショット','Status snapshot') ?></div>
+    <div class="help" id="hx-eta"></div>
+    <div id="hx-status"><?php try { hx_status_fragment(hx_health()); }
+    catch(Throwable){ echo '<p>'. $tr('同步状态不可用','同期状態を取得できません','Sync status unavailable').'</p>'; } ?></div>
     <?php endif; ?>
-    <p class="help"><?= $tr('累计成功任务（非订单数）','成功したタスクの累計（予約数ではありません）','Successful jobs (cumulative, not unique bookings)') ?>: <?= (int)$health['succeeded'] ?> · <?= $tr('待同步','処理待ち','Pending') ?>: <?= (int)$health['pending'] ?> · <?= $tr('失败','失敗','Failed') ?>: <?= (int)$health['failed'] ?> · <?= $tr('核对失败','照合失敗','Scan failures') ?>: <?= (int)$health['scan_failures'] ?></p>
-    <p class="help"><?= $tr('上次全量核对完成','前回の全件照合完了','Last full scan (completed)') ?>: <?= $stamp($health['last_scan']) ?> <?= $health['scanning']?$tr('核对中','照合中','Scanning'):'' ?><br>
-    <?= $tr('上次近期核对完成','前回の直近予約の照合完了','Last near-term scan (completed)') ?>: <?= $stamp($health['last_near']??0) ?><br>
-    <?= $tr('下次近期核对','次回の直近予約の照合','Next near-term scan') ?>: <?= $stamp($health['next_near']??0) ?><br>
-    <?= $tr('下次全量核对','次回の全件照合','Next full scan') ?>: <?= $stamp($health['next_full']??0) ?><br>
-    <?= $tr('下次重试','次回の再試行','Next retry') ?>: <?= $stamp($health['next_retry']??0) ?><br>
-    <?= $tr('以上为计划时间，到期后由定时任务处理。','予定時刻以降に定期処理が実行します。','Scheduled times indicate when work is due, not when the worker will run.') ?><br>
-    <?= $tr('上次单笔有效链接核验（非全部订单）','有効なリンクの最終確認（1件）','Latest active link verified (one stay, not full coverage)') ?>: <?= $stamp($health['last_verified']??0) ?><br>
-    <?= $tr('上次任务成功','前回のタスク成功','Last successful job') ?>: <?= $stamp($health['last_success']) ?><br>
-    <?= $tr('上次 Webhook','最終 Webhook','Last webhook') ?>: <?= $stamp($health['last_webhook']) ?></p>
-    <?php if (!empty($health['last_error'])): ?>
-    <p><?= $tr('最近失败原因','直近のエラー','Last error') ?>: <?= $tr(...hx_failure($health['last_error'])) ?></p>
-    <?php endif; } catch(Throwable){ echo '<p>'. $tr('同步状态不可用','同期状態を取得できません','Sync status unavailable').'</p>'; } endif; ?>
     <?php if (!empty($_SESSION['hx_test_ok'])): unset($_SESSION['hx_test_ok']); ?>
     <p><?= $tr('只读连接成功。','読み取りテストに成功しました。','Read-only connection succeeded.') ?></p>
     <?php endif; ?>
@@ -268,7 +294,7 @@ function hostex_panel(): void {
     <label><?= $tr('入住消息示例','チェックイン案内例','Check-in message example') ?><textarea class="hx-message" readonly rows="5"><?= $tr('您好！请所有入住人通过以下专属链接登记，可分次填写。请仅与本次同行人分享。','ご宿泊の皆様は次の専用リンクからご登録ください。別々に登録できます。リンクは今回の同行者だけに共有してください。','Please register everyone staying with us using the link below. You can register separately. Share this private link only with your party.') ?>&#10;{{cf.registration_link}}</textarea></label>
     <button type="button" class="secondary hx-copy-message" data-copy="message"><?= $tr('复制消息模板','案内文をコピー','Copy message template') ?></button> <span role="status"></span>
     <p><?= $tr('每次住宿一个私密链接。代表模式下仅交给代表，持链接可续填草稿；正式提交后锁定，进度 n/n 表示已提交人数，不代表与订单一致。旧分批模式保留。预填日期可改，不改变订单。改期后重新同步并核对日期；取消同步后链接失效。有效期至订单退房日日本时间 11:00。','1滞在につき1リンクです。下書きを再開できるため、代表者方式では代表者だけに渡してください。提出後はロックされ、n/n は提出人数であり予約人数との一致を示しません。従来の分割方式は維持されます。入力済みの日付を編集しても予約は変わりません。日程変更後は再同期して日付を確認してください。キャンセル同期後は無効となり、通常は予約上の退去日 11:00（日本時間）に失効します。','Share each private stay link only with the representative in party mode. The link restores drafts and locks on submission. Filed progress n/n does not imply a booking count match. Legacy split stays remain separate. Editing prefilled dates does not change the booking. After rescheduling, sync and recheck dates. Cancellation invalidates the link on sync. It expires at 11:00 JST on the booked checkout day.') ?></p>
-    <p><?= $tr('先在「虚拟订单测试」沙盒用假资料练习分批登记、改期和取消。沙盒不连接 Hostex，不能验证消息替换。下列三个变量需开启进度回写。','まず「仮想予約テスト」のサンドボックスで架空の情報を使い、分割登録・日程変更・取消を試します。Hostex には接続せず、変数の置換は確認できません。以下の3変数には進捗の書き戻しが必要です。','Practice split registration, rescheduling and cancellation with fictitious data in the Virtual orders sandbox. It does not contact Hostex or test substitution. The following three variables require progress writeback.') ?></p>
+    <p><?= $tr('下列三个变量需开启进度回写。','以下の3変数には進捗の書き戻しが必要です。','The following three variables require progress writeback.') ?></p>
     <label><?= $tr('未登记 / 部分登记 / 登记完成','未登録 / 一部登録 / 登録完了','Not started / Some registered / All registered') ?> · pending / partial / complete<input type="text" readonly value="{{cf.registration_status}}"></label>
     <label><?= $tr('已登记人数 / 总人数','登録人数 / 総人数','Registered / total guests') ?> · n/N<input type="text" readonly value="{{cf.registration_progress}}"></label>
     <label><?= $tr('剩余未登记人数','未登録の人数','Guests remaining') ?><input type="text" readonly value="{{cf.registration_remaining}}"></label>
@@ -318,6 +344,51 @@ function hostex_panel(): void {
     <script>
     (()=>{
         const panel=document.currentScript.closest('.hx-panel');
+        const statusBox=panel.querySelector('#hx-status');
+        if(statusBox && location.protocol==='https:'){
+            const live=panel.querySelector('#hx-live'), eta=panel.querySelector('#hx-eta');
+            const regular=<?= json_encode($tr('状态每 5 秒刷新','5秒ごとに状態を更新','Status refreshes every 5 seconds')) ?>;
+            const stalled=<?= json_encode($tr('刷新失败，显示上次状态。请检查网络或重新登录。','更新できません。前回の状態です。接続またはログインをご確認ください。','Refresh failed. Showing previous data. Check your connection or sign in again.')) ?>;
+            const estimate=<?= json_encode($tr('按当前速度，剩余处理时间预计约 % 分钟（不含等待调度）','現在の速度で残り約 % 分（定期実行の待ち時間を除く）','Estimated processing time: ~% min at current speed, excluding scheduler waits')) ?>;
+            let timer, busy=false, previous=statusBox.querySelector('[data-hx-pending]')?.dataset;
+            let sampled=performance.now();
+            live.textContent=regular;
+            function schedule(delay){
+                clearTimeout(timer);
+                if(!document.hidden && !busy) timer=setTimeout(refresh,delay);
+            }
+            async function refresh(){
+                if(busy || document.hidden) return;
+                busy=true;
+                const controller=new AbortController();
+                const timeout=setTimeout(()=>controller.abort(),10000);
+                let delay=5000;
+                try {
+                    const r=await fetch('admin.php?hx_status=1',{cache:'no-store',mode:'same-origin',redirect:'error',signal:controller.signal});
+                    if(!r.ok) throw Error();
+                    const fragment=new DOMParser().parseFromString(await r.text(),'text/html').body;
+                    const next=fragment.firstElementChild?.dataset;
+                    if(!next?.hxPending || document.hidden) throw Error();
+                    const now=performance.now(), seconds=(now-sampled)/1000;
+                    const drop=Number(previous?.hxPending)-Number(next.hxPending);
+                    eta.textContent='';
+                    // Never extrapolate a scan, an idle interval, failed work or a growing queue.
+                    if(previous?.hxEstimate==='1' && next.hxEstimate==='1' && seconds>=4 && seconds<15 && drop>0 &&
+                       Number(next.hxSuccess)-Number(previous.hxSuccess)===drop){
+                        eta.textContent=estimate.replace('%',Math.ceil(Number(next.hxPending)*seconds/drop/60));
+                    }
+                    previous=next; sampled=now;
+                    statusBox.replaceChildren(...fragment.children);
+                    live.textContent=regular;
+                } catch {
+                    previous=null; eta.textContent=''; live.textContent=stalled; delay=30000;
+                } finally {
+                    clearTimeout(timeout); busy=false; schedule(delay);
+                }
+            }
+            document.addEventListener('visibilitychange',()=>{previous=null;eta.textContent='';schedule(0);});
+            schedule(5000);
+        }
         const progress=panel.querySelector('[name=progress]'), tags=panel.querySelector('[name=tags]');
         if(progress){
             const update=()=>{tags.disabled=!progress.checked; if(tags.disabled) tags.checked=false;};

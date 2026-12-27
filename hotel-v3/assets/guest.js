@@ -296,17 +296,8 @@ function makeCard(index,saved={}){
     }
     nationalityPicker.addEventListener('change',()=>{if(nationalityPicker.value){fields.nationality.value=nationalityPicker.value;fields.nationality.dispatchEvent(new Event('input',{bubbles:true}));}});
     fields.nationality.addEventListener('input',syncNationalityPicker);
-    if(demoPerson){
-        nationalityPicker.disabled=true;
-        for(const [key,input] of Object.entries(fields)){
-            input.value=key==='name'?`Demo ${index+1}`:demoPerson[key];
-            if(input.tagName==='SELECT'){
-                for(const option of input.options)option.disabled=!option.selected;
-            }else input.readOnly=true;
-        }
-    }
-    const uploads=demoPerson?{files:()=>[],ready:()=>true,destroy:()=>{}}:createHotelUploads(file,docs.querySelector('.file-previews'),docs.querySelector('.upload-status'));
-    const share=card.querySelector('.shared-copy');share.hidden=!!demoPerson||index===0;
+    const uploads=createHotelUploads(file,docs.querySelector('.file-previews'),docs.querySelector('.upload-status'));
+    const share=card.querySelector('.shared-copy');share.hidden=index===0;
     share.querySelector('button').addEventListener('click',()=>{
         for(const key of ['nationality','address','contact','previous_place','next_place'])fields[key].value=cards[0].fields[key].value;
         syncNationalityPicker();
@@ -499,8 +490,7 @@ async function checkReceipt(){
     busy(true);
     try{
         const body=new URLSearchParams({...pending.token,action:'status',hotel:form.elements.hotel.value,lang:form.elements.lang.value});
-        if(demoPerson)body.set('demo',form.elements.demo.value);
-        else if(invitationScope)body.set('r',form.elements.r.value);
+        if(invitationScope)body.set('r',form.elements.r.value);
         const response=await fetch(form.action,{method:'POST',body});
         const result=await response.json();
         if(generation!==epoch)return;
@@ -520,7 +510,6 @@ for(const link of document.querySelectorAll('.guest-site .languages a')){
         const code=new URL(link.href).searchParams.get('lang');
         if(!['zh','zh-TW','ko','ja','en'].includes(code))return;
         const remember=()=>{
-            if(demoPerson)return;
             const path=new URL('.',location.href).pathname;
             try{document.cookie=`hotel_guest_lang=${code}; Path=${path}; Max-Age=15552000; SameSite=Lax`+
                 (location.protocol==='https:'?'; Secure':'');}catch{/* The link also carries the chosen language. */}

@@ -1,10 +1,10 @@
-# Hotel relay inbox · 4.2.6
+# Hotel relay inbox · 4.2.7
 
-**4.2.6**：添加酒店和已有酒店默认收起。可复制地址、电话和地图后新建酒店，预览固定链接并检查重名。停用、删除移至资料底部。 复制不会带入酒店名称、链接名称、默认室名、登记记录或外部系统映射。参考客户端仅同步版本。
+**4.2.7**：Hostex 有积压时定时任务连续分批处理，关掉网页也能同步。后台每 5 秒更新进度，区分任务数和已核验住宿。移除虚拟订单测试，旧测试链接失效。 不删除已有资料。参考客户端仅同步版本。
 
-网站、后台三语说明与参考客户端按版本绑定。v4.2.6 仅配套 `relay-client-4.2.6.zip`，不查询独立更新源。升级网站后重新复制说明，先备份外部配置和队列，隔离核对版本、演练后再切换；不要覆盖定制机器人、清空历史或重复运行。
+网站、后台三语说明与参考客户端按版本绑定。v4.2.7 仅配套 `relay-client-4.2.7.zip`，不查询独立更新源。升级网站后重新复制说明，先备份外部配置和队列，隔离核对版本、演练后再切换；不要覆盖定制机器人、清空历史或重复运行。
 
-### 4.2.6 · Same-version installation and upgrade
+### 4.2.7 · Same-version installation and upgrade
 
 Use the ZIP in the matching website release; read `relay_client.CLIENT_VERSION` before enabling anything. Back up the private settings and queue while stopped. Test on a disposable home with synthetic data and no message or write credentials. Keep the previous code and matching queue snapshot for rollback. Preserve processed events and outbound ledgers across upgrades. Never replay an uncertain write. Do not run the reference poller alongside another consumer. This is a library and example receiver, not a hosted AI or a replacement for a customized responder.
 

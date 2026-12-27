@@ -4,11 +4,11 @@ require __DIR__ . '/app.php';
 require_once __DIR__ . '/uploads.php';
 require_once __DIR__ . '/guest_messages.php';
 $guestText=guest_messages();
-$partyView=($invitation&&!$isDemo)?party_view($invitation):null;
-$submitUrl='submit.php'.($isDemo?'?demo='.$_GET['demo']:'');
+$partyView=$invitation?party_view($invitation):null;
+$submitUrl='submit.php';
 $continueUrl=hotel_url(current_hotel());
 if($invitation){
-    $scope=($isDemo?'sandbox:':'hotel-registration:').current_hotel()['slug'].':'.hash('sha256',$_GET[$linkKey].':'.$invitation['revision']);
+    $scope='hotel-registration:'.current_hotel()['slug'].':'.hash('sha256',$_GET[$linkKey].':'.$invitation['revision']);
 }
 if($partyView!==null){
     $guestText+=party_guest_messages()+['ageRange'=>t('年龄应为0到120。'),'dateInput'=>t('请选择完整的到达和离开时间。')];
@@ -26,7 +26,6 @@ if($partyView!==null){
 function guest_static_footer(): never {
     ?>
     <script>
-    if(!new URL(location.href).searchParams.has('demo'))
     // Static pages do not load guest.js. Remember only a manual switch before navigation.
     for(const link of document.querySelectorAll('.guest-site .languages a')){
         link.addEventListener('click',event=>{
@@ -52,7 +51,6 @@ if((int)current_hotel()['active']!==1){
 head('入住登记');
 ?>
 <link rel="stylesheet" href="assets/guest.css?v=<?= e((string)filemtime(__DIR__.'/assets/guest.css')) ?>">
-<?php if($isDemo)notice(sandbox_warning()); ?>
 <?php if(!empty($partyView['locked'])): ?>
 <section class="card success"><h1><?= e(t('登记成功')) ?></h1>
     <p id="partyProgress" role="status"><?= e(strtr($guestText['partyLocked'],['{count}'=>$selectedCount])) ?></p>
@@ -109,7 +107,7 @@ $formSignature = registration_form_signature($reference,(int)current_hotel()['id
             <?php for($n=1;$n<=$limit;$n++): ?><option value="<?= $n ?>"<?= $n===$selectedCount?' selected':'' ?>><?= $n ?> <?= e(t('人')) ?></option><?php endfor; ?>
         </select><?php if($partyView!==null): ?><small id="minimumCount" class="help" hidden><?= e($guestText['partyMinimum']) ?></small><?php endif; ?></label>
         <?php endif; ?>
-        <label class="field full"><span><?= e(t('备注')) ?></span><textarea <?= $isDemo?'readonly':'' ?> name="remarks" maxlength="2000"><?= e($partyView['remarks']??'') ?></textarea></label>
+        <label class="field full"><span><?= e(t('备注')) ?></span><textarea name="remarks" maxlength="2000"><?= e($partyView['remarks']??'') ?></textarea></label>
     </div></section>
     <div class="guest-overview" role="status">
         <strong id="guestProgress"></strong>
@@ -151,7 +149,7 @@ $formSignature = registration_form_signature($reference,(int)current_hotel()['id
       <p class="saved-files" hidden></p>
       <p class="help"><?= e($guestText['partyEvidence']) ?></p>
       <?php endif; ?>
-      <label class="field"><span><?= e(t('护照照片或PDF')) ?> <b>*</b></span><?php if(!$isDemo): ?><?php if($partyView!==null): ?><span class="party-picker"><?= e($guestText['partyPicker']) ?></span><?php endif; ?><input type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf"><?php endif; ?><small class="help"><?= e(t('可一次选择多份文件。图片自动压缩至2MB以内并显示预览，PDF最大10MB。')) ?></small></label>
+      <label class="field"><span><?= e(t('护照照片或PDF')) ?> <b>*</b></span><?php if($partyView!==null): ?><span class="party-picker"><?= e($guestText['partyPicker']) ?></span><?php endif; ?><input type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf"><small class="help"><?= e(t('可一次选择多份文件。图片自动压缩至2MB以内并显示预览，PDF最大10MB。')) ?></small></label>
       <p class="reselect" hidden></p>
       <p class="upload-status help" aria-live="polite"></p><div class="file-previews"></div>
     </div>
@@ -165,7 +163,6 @@ $formSignature = registration_form_signature($reference,(int)current_hotel()['id
     <?php if($partyView===null): ?><a class="button" href="<?= e($continueUrl) ?>"><?= e(t('继续登记')) ?></a><?php endif; ?>
 </section>
 <script>
-const demoPerson=<?= json_encode($isDemo?sandbox_person(0):null) ?>;
 const uploadLimits=<?= json_encode(upload_limits()) ?>;
 const form=document.getElementById('registration'),guestList=document.getElementById('guests'),template=document.getElementById('guestTemplate'),feedback=document.getElementById('feedback');
 const copy=<?= json_encode($guestText+upload_messages()+['hotelName'=>current_hotel()['name'],'referenceLabel'=>t('登记编号'),'guestCount'=>t('入住人数'),'submitting'=>t('提交中…'),'submit'=>t('提交登记'),'required'=>t('请填写所有必填项。'),'dates'=>t('离开时间必须晚于到达时间。'),'passport'=>rt('请上传该住客自己的护照副本。'),'modeNationality'=>rt('国籍与居住及护照情况不一致，请检查这两项。'),'draftSaved'=>t('已自动暂存。'),'draftRestored'=>t('已恢复上次未完成的登记。'),'draftError'=>t('暂存失败，请检查浏览器存储空间。'),'draftCleared'=>t('已清除暂存。'),'confirmClearDraft'=>t('确定清除当前浏览器中暂存的登记内容和文件吗？'),'representative'=>t('代表者资料'),'companion'=>rt('同行者')],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>;

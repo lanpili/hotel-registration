@@ -96,3 +96,8 @@ nav.toolbar.admin-toolbar{display:flex;align-items:stretch;gap:4px;background:#f
 .hotel-preview{background:#f5f6f8;border-radius:10px;padding:10px 12px;overflow-wrap:anywhere}
 .hotel-card .hotel-maintenance{border-top:1px solid var(--line);padding-top:16px}
 .hotel-maintenance form.inline{margin:0}
+#module-hostex .hx-overview{margin:10px 0 16px;padding:14px 16px;border-radius:12px;background:#f1f6fc;line-height:1.6}
+#module-hostex .hx-overview b{color:#075eb5;font-size:19px;font-variant-numeric:tabular-nums}
+#module-hostex .hx-overview p{margin:6px 0;font-size:14px}
+#module-hostex #hx-eta:empty{display:none}
+#module-hostex #hx-live,#module-hostex #hx-eta{margin:6px 0}

@@ -1,10 +1,10 @@
 # Hotel Registration 4
 
-**4.2.6**：添加酒店和已有酒店默认收起。可复制地址、电话和地图后新建酒店，预览固定链接并检查重名。停用、删除移至资料底部。 复制不会带入酒店名称、链接名称、默认室名、登记记录或外部系统映射。参考客户端仅同步版本。
+**4.2.7**：Hostex 有积压时定时任务连续分批处理，关掉网页也能同步。后台每 5 秒更新进度，区分任务数和已核验住宿。移除虚拟订单测试，旧测试链接失效。 不删除已有资料。参考客户端仅同步版本。
 
-网站、后台三语说明与参考客户端按版本绑定。v4.2.6 仅配套 `relay-client-4.2.6.zip`，不查询独立更新源。升级网站后重新复制说明，先备份外部配置和队列，隔离核对版本、演练后再切换；不要覆盖定制机器人、清空历史或重复运行。
+网站、后台三语说明与参考客户端按版本绑定。v4.2.7 仅配套 `relay-client-4.2.7.zip`，不查询独立更新源。升级网站后重新复制说明，先备份外部配置和队列，隔离核对版本、演练后再切换；不要覆盖定制机器人、清空历史或重复运行。
 
-Current version: **4.2.6**. The application ID, installation folder and package prefixes retain `v3` for compatibility with installed updaters. Do not move the existing site. Hostex notifications are optional and disabled by default. See INTEGRATION.md before connecting a single consumer. Do not enable a second automatic responder.
+Current version: **4.2.7**. The application ID, installation folder and package prefixes retain `v3` for compatibility with installed updaters. Do not move the existing site. Hostex notifications are optional and disabled by default. See INTEGRATION.md before connecting a single consumer. Do not enable a second automatic responder.
 
 ## 从 3.1.8 / 3.5.0 / 3.5.1 / 3.6.0 / 3.7.0–3.7.4 升级与验收
 
@@ -12,7 +12,7 @@ Current version: **4.2.6**. The application ID, installation folder and package 
 
 固定链接不读取历史。已有分批记录、超过 10 人的新订单和普通第三方 API 邀请沿用原流程。已取消或已到预订退房日东京时间 11:00 的链接失效；上游改期或取消须先同步到本地。换发链接会立即使旧链接失效，核对 Hostex 同步结果后由管理员私发。升级前请停写并备份程序、数据库和附件；结构 6 不能仅靠覆盖旧程序回滚。
 
-4.2.6 使用主数据库结构 6。保留原订单链接与登记关联。旧登记直查和通知领取接口已停用；升级网站不会自动替换外部机器人。请在「系统设置 → 外部系统对接」重新复制接入说明；先停止旧消费者，再启用新版，不能让两套程序同时回复。通知地址可直接读取明文标识，仅将完整说明交给可信 AI。无需登记网站密钥，Hostex 凭据仍须独立安全配置。
+4.2.7 使用主数据库结构 6。保留原订单链接与登记关联。旧登记直查和通知领取接口已停用；升级网站不会自动替换外部机器人。请在「系统设置 → 外部系统对接」重新复制接入说明；先停止旧消费者，再启用新版，不能让两套程序同时回复。通知地址可直接读取明文标识，仅将完整说明交给可信 AI。无需登记网站密钥，Hostex 凭据仍须独立安全配置。
 
 1. 安排维护时段，暂停外部写入及队列任务。确认有数据库快照、附件和升级临时文件所需空间。保留网站目录、完整数据库、`private` 及站外对接密钥的受保护副本。旧版生成 ZIP 成功不等于可恢复：先在隔离副本演练，不要在正式网站试恢复。
 2. 管理后台 → 系统更新（新版在系统设置中） → 检查更新。确认版本、备份和恢复密钥后再安装。旧通用通知不会重发。结构 2 到 5 的旧库在首次请求时先保存迁移前 SQLite 快照，再逐步迁移至 6。数据库迁移失败时停止写入并查日志。
@@ -29,7 +29,7 @@ Current version: **4.2.6**. The application ID, installation folder and package 
 ## 订单专属登记（可选）
 
 - 线下预约沿用酒店原链接。原有独立邀请系统可继续使用 `invitation_api.php`，新安装请在「系统设置 → 外部系统对接」启用内置 Hostex 模块。无需另设服务器。先核对房源映射和权限，再配置 Webhook 和定时任务。Hostex 负责向住客发消息。
-- 同页的虚拟登记测试与正式记录、名簿及对外同步隔离。链接 24 小时后失效，也可手动清除。只用虚构资料，不要输入真实凭据或证件。详见 [对接指南](INTEGRATION.md)。
+- 同步和核验范围详见 [对接指南](INTEGRATION.md)。
 - `?r=…` 在原安装目录打开，不需要第三方短网址服务。网站目录应以 `index.php` 为默认页。通过 HTTPS 分发给对应同组住客，不要公开、在统计工具中收集或在日志中保留完整查询串。持有链接的人员可以登记，链接本身不是身份认证。禁止缓存登记页及提交响应。
 - 自动选择酒店、预填订单日期和人数。客人可以修改日期、分次提交同行人；不回写原订单。请勿重复填写已经登记的人。登记进度表示已登记人数，不证明所有人的身份已经核验或已到店。
 - 住宿日期在登记记录和名簿中只展示一套；申报前请修正变更、排除取消和未入住的登记。停用链接并不等于删除登记。名簿以有效登记为依据，不代表渠道订单总量。

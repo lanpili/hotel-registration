@@ -17,7 +17,6 @@ function invitation_checkout(string $day): int {
     return (int)strtotime($day.' 11:00:00 Asia/Tokyo');
 }
 function invitation_resolve(string $token, ?int $now=null): ?array {
-    global $isDemo;
     $now ??= time();
     if (!invitation_token_validity($token)) return null;
     $result = invitation_query("SELECT i.* FROM invitations i JOIN hotels h ON h.id=i.hotel_id
@@ -25,7 +24,7 @@ function invitation_resolve(string $token, ?int $now=null): ?array {
         ['token'=>$token, 'now'=>$now]);
     $row=$result->fetchArray(SQLITE3_ASSOC);
     if (!$row) return null;
-    if (empty($isDemo)) $row['expires_at']=min($row['expires_at'],invitation_checkout($row['departure']));
+    $row['expires_at']=min($row['expires_at'],invitation_checkout($row['departure']));
     return $row['expires_at']>$now?$row:null;
 }
 
@@ -36,8 +35,7 @@ function invitation_occupied(int $id): int {
     return (int)$result->fetchArray(SQLITE3_NUM)[0];
 }
 function invitation_progress(int $id): int {
-    global $db,$isDemo;
-    if(!empty($isDemo))return invitation_occupied($id);
+    global $db;
     // Historical partial entries stay on file, but only complete guest rows count as verified progress.
     $result=invitation_query("SELECT g.id,g.passport_mode,h.folder_key,f.stored_name,f.size
         FROM bookings b JOIN guests g ON g.booking_id=b.id JOIN hotels h ON h.id=b.hotel_id

@@ -31,7 +31,8 @@ BASES = [('3.1.0','57e6c06e519f4530d94fc3c7a61571ffd040d4ae','2'),
          ('4.2.2','a6daf4338fb8e6acf392157ccbee8d2eef021f67','6'),
          ('4.2.3','f7eaffaee6c2af7417cb463c38b0bbf8df09f5ff','6'),
          ('4.2.4','49ba2fd5d79861e3068ad16acacd93ac0724f68a','6'),
-         ('4.2.5','84e5a6ab91b04f03e6b43e355a62dc618c5a1f0d','6')]
+         ('4.2.5','84e5a6ab91b04f03e6b43e355a62dc618c5a1f0d','6'),
+         ('4.2.6','9baf82ded3ec3c9aa06d9233e9ca5c078f87517d','6')]
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1]).resolve()
 feed = json.loads((OUT / 'latest.json').read_text())
@@ -119,6 +120,9 @@ def upgrade(tmp, old, base, schema):
     assert php(f"$feed=parse_update_feed(file_get_contents({manifest_path}));stage_update_zip({archive_path},$feed);echo install_pending_update();")==version
     assert hashlib.sha256(db.read_bytes()).digest()==before
     assert php("echo APP_VERSION;")==version
+    for retired in ('sandbox.php','sandbox_panel.php'):
+        result=subprocess.run(['php','-r',"register_shutdown_function(function(){echo http_response_code();});require '"+retired+"';echo 'continued';"],cwd=site,capture_output=True)
+        assert result.returncode==0 and result.stdout==b'410' and not result.stderr
     gone=subprocess.run(['php','-r', """
         $_SERVER['REQUEST_METHOD']='GET';$_SERVER['HTTPS']='on';
         $_SERVER['HTTP_AUTHORIZATION']='Bearer '.str_repeat('x',42);
@@ -162,6 +166,7 @@ def upgrade(tmp, old, base, schema):
         assert nav.count('<a ')==4 and 'view=monthly' not in html.stdout and 'data-panel="monthly"' not in html.stdout
         if view in ('home','records','orders') or view.startswith('monthly'):
             assert 'data-panel="records"' in html.stdout and 'Example' in html.stdout
+        if view=='integration': assert 'module-sandbox' not in html.stdout
         if view in ('settings','backup'):
             assert f'data-panel="{view}"' in html.stdout
     with sqlite3.connect(db) as conn:
