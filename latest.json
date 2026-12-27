@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "4.2.1",
+    "version": "4.2.2",
     "min_php": "8.1.34",
-    "size": 211737,
-    "sha256": "c804214daf0dafca9621a43747df8e69d450a621a69d36ac3a9ab2a1ef728bd3",
+    "size": 212231,
+    "sha256": "603d8e19c4ec46000e25faa8c31eb024a0a96aa3103afddbee201a414dbcc1c5",
     "notes": {
-        "zh": "新备份为普通 ZIP，含证件和链接，请私下保存。恢复前预检，迁移后重配外部授权。新增人数待核对标签、链接补全、手机逐人填写、修改对比与浏览位置恢复。更新三语机器人配置说明。",
-        "ja": "新規バックアップは通常の ZIP です。証明書とリンクを含むため非公開で保管してください。復元前の検査、移行後の外部連携再設定、人数確認タグ、リンク補完、スマホ入力、変更履歴と表示位置の復元、3言語のボット設定案内を更新しました。",
-        "en": "Plain ZIP exports contain documents and private links. Store privately. Preview before restoring and reconnect integrations after migration. Adds headcount review tags, missing-link repair, mobile form improvements, change comparisons, scroll restoration and updated bot setup guidance."
+        "zh": "中日英三语 AI 配置说明新增同版本 GitHub 参考客户端 ZIP 下载链接，只需复制一次。不会自动安装或覆盖机器人。",
+        "ja": "3言語の AI 設定手順に同じ版の参考クライアント ZIP へのリンクを追加しました。自動インストールや上書きは行いません。",
+        "en": "All three AI setup guides now include the matching GitHub reference client ZIP link. No automatic installation or replacement of existing bots."
     }
 }
