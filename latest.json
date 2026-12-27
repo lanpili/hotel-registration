@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "4.1.1",
+    "version": "4.1.2",
     "min_php": "8.1.34",
-    "size": 177002,
-    "sha256": "393b8093c73e5ce37a360c2d8e0baf3692afaa5a38700d9d0a3ab4a98cfa260a",
+    "size": 179598,
+    "sha256": "2398feb7aedba1064279c9bc3bcdd36827398d537ee5baaca4917831bf49c1f0",
     "notes": {
-        "zh": "更新三语 AI 配置说明：核实新客人消息后立即唤醒原任务，保留已授权的自动回复，支持带点会话编号、单会话异常隔离、每10分钟补查与防重验收。TXT 和授权不变。升级后请重新复制说明给机器人，网站不会自动修改接收程序。",
-        "ja": "AI 設定手順を3言語で更新。新着確認後の即時起動、許可済み自動返信の維持、ピリオドを含む会話 ID、障害の切り分け、10分ごとの補完と重複防止テストを明記。TXT と認証は変更なし。更新後は手順を再コピーしてください。受信側は自動更新されません。",
-        "en": "Updated AI setup in three languages: immediate wake after verification, existing reply permissions, dotted IDs, thread isolation, 10-minute fallback and duplicate prevention tests. TXT and authentication are unchanged. Copy the new instructions to your bot; a site upgrade does not change external receivers."
+        "zh": "完善三语 AI 接入说明：分批登记、人数询问与完成确认、进度回退、失败重试、发送回读与防重。更新后请重新复制给机器人，网站不会自动修改外部程序。",
+        "ja": "AI 設定手順を3言語で改訂。分割登録、人数と完了の確認、訂正、再試行、送信確認と重複防止を明記。更新後に再コピーしてください。外部ボットは自動更新されません。",
+        "en": "Expanded AI setup in three languages: split registration, attendance questions, completion, corrections, retries, readback and deduplication. Copy the new instructions after upgrading. External bots are not updated automatically."
     }
 }
