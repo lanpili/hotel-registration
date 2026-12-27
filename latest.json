@@ -1,13 +1,13 @@
 {
     "application": "hotel-registration-v3",
     "format": 2,
-    "version": "4.2.2",
+    "version": "4.2.3",
     "min_php": "8.1.34",
-    "size": 212231,
-    "sha256": "603d8e19c4ec46000e25faa8c31eb024a0a96aa3103afddbee201a414dbcc1c5",
+    "size": 213409,
+    "sha256": "081c40c5805589a178be5dbef2125d7342c83a2776337fbd870d67293712f940",
     "notes": {
-        "zh": "中日英三语 AI 配置说明新增同版本 GitHub 参考客户端 ZIP 下载链接，只需复制一次。不会自动安装或覆盖机器人。",
-        "ja": "3言語の AI 設定手順に同じ版の参考クライアント ZIP へのリンクを追加しました。自動インストールや上書きは行いません。",
-        "en": "All three AI setup guides now include the matching GitHub reference client ZIP link. No automatic installation or replacement of existing bots."
+        "zh": "同步三语 AI 配置和同版参考客户端。加强人数答复、名单锁定、重复姓名与人数同步后的复核。升级网站不会自动替换机器人。",
+        "ja": "AI 設定と参考クライアントを同じ版に統一。人数の回答、ロック、同姓同名、同期後の再確認に対応。外部ボットは別途更新してください。",
+        "en": "Align AI instructions and reference client. Check replies, locked rosters and duplicate names; review verified total changes. Update external bots separately."
     }
 }
