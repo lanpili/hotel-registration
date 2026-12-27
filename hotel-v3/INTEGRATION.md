@@ -1,4 +1,6 @@
-# 登记对接 v4.2.1
+# 登记对接 v4.2.2
+
+后台「复制 AI 配置说明」附带与本站版本一致的 GitHub 参考客户端 ZIP 下载地址。只需复制一次，无需手动上传程序。
 
 ### 4.2.1 人数口径与机器人配置
 
@@ -125,6 +127,6 @@ PHP CLI 在 PATH，Python 3.11+ 安装 cryptography 和 requests 后从仓库根
     php hotel-v3/tests/targets.php
     python hotel-v3/tests/run.py
     php tools/build-release-v3.php
-    python tools/test-upgrade.py release/v3/online-v3-4.2.1
+    python tools/test-upgrade.py release/v3/online-v3-4.2.2
 
 使用隔离环境验证旧接口停用、明文通知字段范围和订单流程。生产定时任务和 Hostex 同步需单独验证。

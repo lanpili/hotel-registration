@@ -26,7 +26,7 @@ class Panel(unittest.TestCase):
                 self.assertIn(word,page)
             brief=html.unescape(page.split('id="ai-brief"',1)[1].split('>',1)[1].split('</textarea>',1)[0])
             self.assertIn('number_of_guests',brief)
-            for word in ['4.2.1','count-sync','site_pending','number_of_adults','number_of_children','number_of_infants','2/2','4/4','人数待核对']:
+            for word in ['4.2.2','count-sync','site_pending','number_of_adults','number_of_children','number_of_infants','2/2','4/4','人数待核对']:
                 self.assertIn(word,brief)
             self.assertIn({'zh':'只修改总人数','ja':'合計人数のみ','en':'total only'}[lang],brief)
             self.assertIn({'zh':'代表者','ja':'代表者','en':'representative'}[lang],brief)
@@ -111,4 +111,6 @@ class Panel(unittest.TestCase):
             p.bring_to_front();p.click('#ai-copy');p.wait_for_function("document.querySelector('#ai-copied').textContent.length>0")
             clip=p.evaluate('navigator.clipboard.readText()')
             self.assertEqual(clip,p.input_value('#ai-brief'))
-            for word in (marker,'4.2.1','site_pending','count-sync'):self.assertIn(word,clip)
+            self.assertEqual(clip.splitlines().count('https://github.com/lanpili/hotel-registration/releases/download/v4.2.2/relay-client-4.2.2.zip'),1)
+            self.assertIn({'zh':'参考客户端','ja':'参考クライアント','en':'Reference client'}[lang],clip)
+            for word in (marker,'4.2.2','site_pending','count-sync'):self.assertIn(word,clip)

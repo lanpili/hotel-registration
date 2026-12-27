@@ -60,7 +60,7 @@ class Invitations(unittest.TestCase):
                          ('2030-01-02','2030-01-03','2030-01-01'))
         self.assertIsNone(self.db.execute("SELECT 1 FROM sqlite_master WHERE name='integration_outbox'").fetchone())
         self.assertIsNone(self.db.execute('SELECT invitation_id FROM bookings').fetchone()[0])
-        self.assertEqual(self.php("require 'version.php'; echo APP_VERSION, ':', APP_SCHEMA_VERSION;"), '4.2.1:6')
+        self.assertEqual(self.php("require 'version.php'; echo APP_VERSION, ':', APP_SCHEMA_VERSION;"), '4.2.2:6')
 
     def test_invalid_legacy_correction(self):
         self.fixture(3)
