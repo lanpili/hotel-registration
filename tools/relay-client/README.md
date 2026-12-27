@@ -1,4 +1,15 @@
-# Hotel relay inbox
+# Hotel relay inbox · 4.2.3
+
+网站、后台三语说明与参考客户端按版本绑定。v4.2.3 仅配套 `relay-client-4.2.3.zip`，不查询独立更新源。升级网站后重新复制说明，先备份外部配置和队列，隔离核对版本、演练后再切换；不要覆盖定制机器人、清空历史或重复运行。
+
+### 4.2.3 · Same-version installation and upgrade
+
+Use the ZIP in the matching website release; read `relay_client.CLIENT_VERSION` before enabling anything. Back up the private settings and queue while stopped. Test on a disposable home with synthetic data and no message or write credentials. Keep the previous code and matching queue snapshot for rollback. Preserve processed events and outbound ledgers across upgrades. Never replay an uncertain write. Do not run the reference poller alongside another consumer. This is a library and example receiver, not a hosted AI or a replacement for a customized responder.
+
+**Adapter change:** `confirm_guest` must additionally attest `locked=True` and pass `names` as a list of individual names from the current authenticated final record for this stay. These are transient; do not log them. Check the exact booking and stay, dates, booker and complete thread. Use the occupancy line, never the lock timestamp. Reject an open form, duplicate names, mismatched signatures, disputed counts or unrelated questions. Missing evidence fails closed. Read the direct reply including its signature; do not simplify the guest text to force acceptance. AI interprets intent; the local parser independently checks the explicit total. If unclear, preserve records and notify the owner once.
+
+A verified internal change stores a post-sync identity digest in the local queue only. With matching independent reads, a later reservation update may schedule one completion review even for equal progress strings, such as 3/3 → 3/3. Continue reconciling from Hostex if the update is delayed. A review is not delivery. Deduplicate by booking and purpose, recheck unresolved answers, and use a single sender. A pending or `awaiting_site_sync` result must never trigger a success message or a retry. A newly completed roster can resolve an unanswered shortfall, not a contradictory guest answer. Only the externally authorized adapter may write; the default receiver never does.
+
 
 ### 4.2.1 人数口径与机器人配置
 
@@ -74,7 +85,7 @@ Supply both callbacks yourself. `lookup_verified` must read Hostex directly on *
 
 * First valid observation per property/stay seeds a baseline without historical review. Seed existing stays before relying on change detection; an increase before first observation cannot be inferred.
 * Same registered count (including ordinary order or total-only changes) requires a fresh read after at least 60 seconds from first comparison, persisted across restarts. No review if still unchanged. This window is not a freshness guarantee; reconcile periodically for longer sync delays. A lower count stays pending until two independent reads agree on the same binding. A confirmed correction clears completion, retaining the peak and notification ledger. Recovery to the previous peak does not notify again.
-* Only an increase invokes `record_review(event_id, property_id, stay_code, old_progress, new_progress)` with progress strings. Persist a review candidate, **not a reply**; verify dates, names and actual registrations separately. Return literal `True` only after durable success. Deduplicate externally by relay/event ID across crash retries; serialize work per stay and retry failures before newer work.
+* In this legacy single-read example only an increase invokes `record_review(event_id, property_id, stay_code, old_progress, new_progress)` with progress strings. Persist a review candidate, **not a reply**; verify dates, names and actual registrations separately. Return literal `True` only after durable success. Deduplicate externally by relay/event ID across crash retries; serialize work per stay and retry failures before newer work.
 * `True` from comparison means SQLite committed the observation and retired the event together. Do not call `done` separately. On `False` or exception, retry with backoff and a new lookup; escalate persistent failures. Missing or inconsistent fields never advance state. The receiver does not run this consumer.
 
 For immediate processing, connect the existing inbox workflow. Keep dots in IDs such as `demo.42`, isolate individual failures and retry separately. Reconcile with Hostex every 10 minutes through the same deduplicating handler. Test receipt through reply decision with synthetic messages and live sending disabled. The wake file signals pending work, not permission to send. For example, watch the empty local `wake` file for creation or timestamp changes and schedule a fixed `pending` check. No remote data enters a command. Also check on consumer startup and periodically; signals may coalesce or be missed.

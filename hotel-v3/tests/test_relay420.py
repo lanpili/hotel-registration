@@ -177,7 +177,7 @@ class HeadcountAdapter(RelayFixture):
         self.assertTrue(self.compare(1, projection(0, 5, 5), now=900))
         self.assertTrue(self.compare(2, self.before, corroborated=dict(self.before), now=1000,
                                      confirm_total=Mock(return_value=True)))
-        self.proof = dict(reservation_code='R-1', stay_code='S:1', property_id=42, conversation_id='demo.42',
+        self.proof = dict(locked=True, names=['Synthetic'] + [f'Traveller {i}' for i in range(1,n)], reservation_code='R-1', stay_code='S:1', property_id=42, conversation_id='demo.42',
                           question_id='m1', question_at=1010, question_verified=True, message_id='m2',
                           timestamp=1100, number_of_guests=n, sender='guest', latest=True,
                           explicit=True, includes_children=True, final_verified=True)
@@ -195,6 +195,32 @@ class HeadcountAdapter(RelayFixture):
         self.writer = self.module.HostexHeadcount(self.queue, 'fixture', enabled=True,
                                                   hostex_only_channels={'hostex_direct'})
         patch('time.time', return_value=1150).start()
+
+    def test_binding_and_language(self):
+        self.assertEqual(r.CLIENT_VERSION, '4.2.3')
+        for word in ['实际入住的确是3人','是的，3人','我們實際入住三位','Yes, 3 people','はい、3名です。','네, 3명입니다']:
+            self.assertEqual(self.module.number(word), 3, word)
+        for word in ['大概3人','3人？','3人另有小孩','3人\n\nUnknown','3 adults','3人或4人']:
+            self.assertIsNone(self.module.number(word))
+
+    def test_conflict_before_patch(self):
+        self.prepare_update(3)
+        for bad in [dict(locked=False),dict(names=['Synthetic','a','A']),dict(names=['a','b','c'])]:
+            with self.assertRaises(self.module.Hold):
+                self.module.confirmation(self.thread,self.before,dict(self.proof,**bad),1000,3)
+        self.thread['messages'][-1]['content']='实际入住的确是4人'
+        with self.assertRaises(self.module.Hold):
+            self.module.confirmation(self.thread,self.before,self.proof,1000,3)
+
+    def test_verified_same_count_review(self):
+        self.prepare_update(3)
+        self.responses(self.thread, *self.pair(self.before), None, *self.pair(self.after))
+        self.assertEqual(self.writer.update(2,self.before,**self.args),'verified')
+        self.queue = r.Queue(self.home)
+        self.assertTrue(self.compare(3,self.after,corroborated=dict(self.after),now=1160))
+        self.review.assert_called_once_with(3,42,'S:1','3/3','3/3')
+        self.compare(4,self.after,corroborated=dict(self.after),now=1170)
+        self.assertEqual(self.review.call_count,1)
 
     def test_headcount_only_update_and_readback(self):
         self.prepare_update()

@@ -52,5 +52,6 @@ jobs:
           /usr/bin/python3 hotel-v3/tests/run.py
       - name: Package and install with previous updater
         run: |
+          python3 tools/test-bound-client.py
           php tools/build-release-v3.php "$RUNNER_TEMP/bundle"
           /usr/bin/python3 tools/test-upgrade.py "$RUNNER_TEMP"/bundle/online-v3-*

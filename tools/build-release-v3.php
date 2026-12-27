@@ -6,6 +6,16 @@ $source=dirname(__DIR__).'/hotel-v3';
 require $source.'/version.php';
 require $source.'/updater.php';
 require $source.'/update_feed.php';
+// Ship only the audited reference files, never private consumer state.
+$clientDir=__DIR__.'/relay-client';
+$clientFiles=['README.md','relay_client.py','hostex_headcount.py'];
+foreach($clientFiles as $file){
+    if(is_link($clientDir.'/'.$file)||!is_file($clientDir.'/'.$file))throw new RuntimeException('Missing reference client file.');
+}
+$clientCode=file_get_contents($clientDir.'/relay_client.py');
+if(preg_match_all('/^CLIENT_VERSION\s*=\s*\x27([^\x27]+)\x27\s*$/m',$clientCode,$matches)!==1 || $matches[1][0]!==APP_VERSION){
+    throw new RuntimeException('Reference client version mismatch.');
+}
 $out=$argv[1]??(dirname(__DIR__).'/release/v3');
 if(!is_dir($out)&&!mkdir($out,0700,true))throw new RuntimeException('Could not create release directory.');
 $update=[];$deployment=[];
@@ -41,6 +51,14 @@ if($zip->open($deployPath,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true)throw
 foreach($deployment as $path=>$file)$zip->addFile($file,'hotel-v3/'.$path);
 foreach(['.htaccess','web.config'] as $name)$zip->addFile($source.'/private/'.$name,'hotel-v3/private/'.$name);
 if(!$zip->close())throw new RuntimeException('Could not finish deployment ZIP.');
+$clientPath=$out.'/relay-client-'.APP_VERSION.'.zip';
+$clientZip=new ZipArchive();
+if($clientZip->open($clientPath,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true)throw new RuntimeException('Could not create client ZIP.');
+foreach($clientFiles as $file){
+    if(!$clientZip->addFile($clientDir.'/'.$file,'relay-client/'.$file))throw new RuntimeException('Missing client payload.');
+}
+if(!$clientZip->close())throw new RuntimeException('Could not finish client ZIP.');
+echo 'Reference client: '.$clientPath.PHP_EOL;
 $notesPath=__DIR__.'/release-notes-v3/'.APP_VERSION.'.json';
 $notes=is_file($notesPath)?json_decode(file_get_contents($notesPath),true,16,JSON_THROW_ON_ERROR):['zh'=>'','ja'=>'','en'=>''];
 $feed=['application'=>APP_APPLICATION,'format'=>2,'version'=>APP_VERSION,'min_php'=>APP_MIN_PHP,'size'=>filesize($updatePath),'sha256'=>hash_file('sha256',$updatePath),'notes'=>$notes];

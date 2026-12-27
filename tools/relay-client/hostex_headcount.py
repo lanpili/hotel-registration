@@ -1,5 +1,6 @@
 """Optional, separately authorized Hostex consumer. Never loaded by the TXT poller."""
 import hashlib
+import unicodedata
 import http.client
 import json
 import re
@@ -145,9 +146,35 @@ class HostexHeadcount:
             raise Hold()
         state = 'verified' if site_resynced(event_id, after) is True else 'awaiting_site_sync'
         with closing(self.queue.connect()) as db, db:
+            if state == 'verified':
+                db.execute('INSERT INTO confirmed_totals VALUES (?,?)', (event_id, stay_binding(after, time.time())))
             db.execute('UPDATE headcount_writes SET state=? WHERE event_id=?', (state, event_id))
         return state
 
+
+def number(text,signatures=()):
+    s=unicodedata.normalize('NFKC',text).strip().lower()
+    parts=re.split(r'\r?\n\s*\r?\n',s)
+    if len(parts)==2 and parts[1] in {unicodedata.normalize('NFKC',v).strip().lower() for v in signatures if v}:
+     s=parts[0].strip()
+    s=re.sub(r'^(?:你好|您好)[,。! ]+\s*','',s)
+    # AI first reviews context. Independently require one unambiguous total.
+    s=re.sub(r'^(?:是的|没错|沒錯|对的|對的|对|對|yes|はい|네)[,、。!\s]+','',s)
+    s=re.sub(r'[,、\s]+(?:谢谢|謝謝|thanks|thank you|ありがとうございます|감사합니다)[.!。]?$','',s)
+    s=re.sub(r'^(?:我们|我們)(?=实际入住|實際入住)','',s)
+    s=re.sub(r'[,、 ]+(?:含儿童和婴儿|含兒童和嬰兒|including children and infants|including children\.?)[。.]?$','',s)
+    s=re.sub(r'(?:个|個)人','人',s)
+    s=re.sub(r'(?<=人)入住[。.!]?$','',s)
+    s=re.sub(r'^총\s*','',s)
+    s=re.sub(r'^(?:there will be |we will be |we are )','',s)
+    s=re.sub(r' of us[.!]?$','',s)
+    words='one two three four five six seven eight nine ten'.split()
+    s=re.sub(r'^(?:'+'|'.join(words)+r')(?= (?:people|persons?|guests?)\b)',lambda m:str(words.index(m[0])+1),s)
+    s=re.sub(r'([一二两兩三四五六七八九十])(?=\s*[人名位])',lambda m:str(dict(zip('一二两兩三四五六七八九十',[1,2,2,2,3,4,5,6,7,8,9,10]))[m[1]]),s)
+    s=re.sub(r'^(?:确认一下|確認一下)[,、 ]+','',s)
+    s=re.sub(r'^(?:我们|我們)?(?:这次|這次|本次)?(?:实际入住|實際入住)(?:总人数|總人數|人数|人數)?\s*(?:的确|的確|确实|確實|就|一共|总共|總共)?(?:为|為|是|:)?\s*(?=[0-9]+(?:人|位))','',s)
+    m=re.fullmatch(r'(?:我们|我們|we are |there are )?(?:共|一共|总共|總共|合計|共计|合计|total:? *)?\s*(10|[1-9])\s*(?:人|位|名|명|guests?|people|persons?|pax)?(?:です|입니다)?[.!。]?',s)
+    return int(m[1]) if m else None
 
 def message_time(message):
     try:
@@ -191,4 +218,12 @@ def confirmation(thread, approved, proof, observed, target):
                 or not isinstance(m.get('content'), str) or not m['content'].strip()
                 or sum(item.get('id') == m['id'] for item in messages) != 1):
             raise Hold()
+    names = proof.get('names')
+    if (proof.get('locked') is not True or not isinstance(names, list) or len(names) != target
+            or not all(isinstance(x, str) and x.strip() for x in names)):
+        raise Hold()
+    normalized = {unicodedata.normalize('NFKC', x).strip().casefold() for x in names}
+    if (len(normalized) != target or unicodedata.normalize('NFKC', approved['guest_name']).strip().casefold() not in normalized
+            or number(reply['content'], (approved['guest_name'],)) != target):
+        raise Hold()
     return hashlib.sha256(json.dumps([thread['id'], reply['id']]).encode()).hexdigest()

@@ -14,6 +14,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
+CLIENT_VERSION = '4.2.3'
+
 
 def unique_object(pairs):
     obj = dict(pairs)
@@ -104,6 +106,7 @@ class Queue:
                    'UNIQUE(property_id,stay,reservation,purpose))')
         db.execute('CREATE TABLE IF NOT EXISTS headcount_writes('
                    'event_id INTEGER PRIMARY KEY, reply TEXT UNIQUE, state TEXT NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS confirmed_totals(event_id INTEGER PRIMARY KEY, binding TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS recheck(id INTEGER PRIMARY KEY, due REAL)')
         return db
 
@@ -175,6 +178,17 @@ class Queue:
             if before is not None and n < before:
                 if not paired or binding != previous[3]:
                     return False  # A single, stale or mismatched read cannot undo completion.
+            elif (paired and n == before == peak and n == verified.get('number_of_guests')
+                  and verified['registration_status'] == 'complete' and binding != previous[3]
+                  and db.execute("""SELECT 1 FROM registration_reviews r JOIN headcount_writes w USING(event_id)
+                         JOIN confirmed_totals a USING(event_id) WHERE r.property_id=? AND r.stay=?
+                         AND r.reservation=? AND r.binding=? AND r.target=? AND r.purpose='cnt:'
+                         AND w.state='verified' AND a.binding=?""", (*key, reservation, previous[3], n, binding)).fetchone()):
+                # Enqueue review, not a message. Idempotent external ledger required.
+                if review(event_id, *key, previous[0], counts) is not True:
+                    return False
+                db.execute('INSERT INTO registration_reviews VALUES (?,?,?,?,?,?,?,?)',
+                           (event_id, *key, reservation, 'reg:', n, now, binding))
             elif n == before:
                 db.execute('INSERT OR IGNORE INTO recheck VALUES (?,?)', (event_id, now + 60))
                 if now < db.execute('SELECT due FROM recheck WHERE id=?', (event_id,)).fetchone()[0]:
