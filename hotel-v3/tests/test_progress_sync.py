@@ -43,6 +43,28 @@ class Progress(test_guest.Site):
         self.queue().executescript('UPDATE scan SET due=0;')
         return self.worker()
 
+    def test_representative_real_submission_mismatch(self):
+        import re
+        from urllib.request import urlopen
+        self.worker()
+        path=self.order()['custom_fields']['registration_link'].split('?')[1]
+        def payload(action):
+            with urlopen(self.url+'index.php?lang=en&'+path) as page:
+                keys=dict(re.findall(r'name="(reference|r|party_version|form_issued_at|form_signature)" value="([a-zA-Z0-9_-]+)"',page.read().decode()))
+            return dict(self.data,**keys,action=action,hotel='two')
+        self.log.unlink()
+        self.assertEqual(self.post(payload('party_save'),test_guest.PDF)[0],200)
+        self.assertFalse(self.log.exists())
+        submitted=dict(payload('party_submit'),upload_count='0')
+        self.assertEqual(self.post(submitted)[0],200)
+        self.worker()
+        order=self.order()
+        self.assertEqual(order['number_of_guests'],3)
+        self.assertEqual(order['custom_fields']['registration_progress'],'1/1')
+        self.assertEqual(order['custom_fields']['registration_status'],'complete')
+        self.assertEqual(self.post(submitted)[0],200)
+        self.assertEqual(len(self.log.read_text().splitlines()),1)
+
     def test_channel_replaces_count(self):
         self.worker()
         self.book(2)
@@ -68,6 +90,7 @@ class Progress(test_guest.Site):
     def book(self, n):
         self.db.executescript(f"""INSERT INTO bookings(reference,hotel_id,arrival,departure,guest_count,created_at,invitation_id)
             SELECT 'Example',2,'2099-01-01T15:00','2099-01-03T10:00',{n},'',id FROM invitations;""")
+        self.db.executescript("INSERT INTO guests(booking_id,name,nationality,address,contact,sex,age,passport_mode,previous_place,next_place) VALUES(1,'Demo','Japan','Address','Phone','other',20,'domestic','A','B');" * n)
 
     def test_scan_and_readback(self):
         self.worker()
@@ -114,7 +137,7 @@ class Progress(test_guest.Site):
         (self.root/'change.php').write_text("""<?php
             define('REG_API',true); require 'app.php';
             $db->exec("BEGIN; INSERT INTO bookings(reference,hotel_id,arrival,departure,guest_count,created_at,invitation_id)
-                SELECT 'Example',2,'2099-01-01T15:00','2099-01-03T10:00',2,'',id FROM invitations;");
+                SELECT 'Example',2,'2099-01-01T15:00','2099-01-03T10:00',2,'',id FROM invitations;INSERT INTO guests(booking_id,name,nationality,address,contact,sex,age,passport_mode,previous_place,next_place) VALUES(1,'Demo','Japan','Address','Phone','other',20,'domestic','A','B');INSERT INTO guests(booking_id,name,nationality,address,contact,sex,age,passport_mode,previous_place,next_place) VALUES(1,'Demo','Japan','Address','Phone','other',20,'domestic','A','B');");
             $db->exec(isset($_POST['rollback'])?'ROLLBACK':'COMMIT');
             echo 'ok';""")
         self.log.unlink()

@@ -28,10 +28,24 @@ function trim_auto_backups(?string $verified=null): void {
     }
     foreach(array_slice($all,$keep) as $old)unlink(PRIVATE_DIR.'/backups/'.$old['name']);
 }
+function auto_backup_period(string $schedule,DateTimeImmutable $when): string {
+    return $schedule.':'.$when->format(match($schedule){'weekly'=>'o-W','monthly'=>'Y-m',default=>'Y-m-d'});
+}
+function auto_backup_warning(): string {
+    $schedule=auto_backup_schedule();
+    if($schedule==='off')return '';
+    if(setting('auto_backup_error')!=='')return 'failed';
+    $now=new DateTimeImmutable('now');
+    $time=setting('auto_backup_last_time');
+    $last=DateTimeImmutable::createFromFormat(DATE_ATOM,$time);
+    if(!$last||$last->format(DATE_ATOM)!==$time||$last>$now)return 'overdue';
+    $last=$last->setTimezone($now->getTimezone());
+    return auto_backup_period($schedule,$last)===auto_backup_period($schedule,$now)?'':'overdue';
+}
 function run_auto_backup(): bool {
     $schedule=auto_backup_schedule();if($schedule==='off')return false;
     $now=new DateTimeImmutable('now');
-    $period=$schedule.':'.$now->format(match($schedule){'weekly'=>'o-W','monthly'=>'Y-m',default=>'Y-m-d'});
+    $period=auto_backup_period($schedule,$now);
     if(setting('auto_backup_last_period')===$period)return false;
     $lock=fopen(PRIVATE_DIR.'/auto-backup.lock','c');
     if(!$lock)return false;

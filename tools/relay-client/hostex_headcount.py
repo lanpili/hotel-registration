@@ -1,0 +1,194 @@
+"""Optional, separately authorized Hostex consumer. Never loaded by the TXT poller."""
+import hashlib
+import http.client
+import json
+import re
+import time
+from contextlib import closing
+from copy import deepcopy
+from datetime import datetime
+from urllib.parse import quote, urlencode
+
+from relay_client import BINDING, consistent, parse_json, stay_binding
+
+FIELDS = ('registration_link', 'registration_status', 'registration_progress', 'registration_remaining')
+
+
+class Hold(Exception):
+    """Incomplete evidence or uncertain outcome. Do not send or blindly retry."""
+
+
+def segment(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_:-][A-Za-z0-9_.:-]{0,127}', value):
+        raise Hold()
+    return quote(value, safe='')
+
+
+class HostexHeadcount:
+    def __init__(self, queue, token, *, enabled=False, hostex_only_channels=()):
+        if not isinstance(token, str) or not re.fullmatch('[!-~]{1,4096}', token):
+            raise Hold()
+        self.queue = queue
+        self._token = token
+        self.enabled = enabled is True
+        if not isinstance(hostex_only_channels, (set, frozenset, list, tuple)):
+            raise Hold()
+        self.channels = frozenset(hostex_only_channels)
+
+    def _request(self, path, *, target=None):
+        headers = {'Hostex-Access-Token': self._token, 'Accept': 'application/json', 'Cache-Control': 'no-cache'}
+        try:
+            with closing(http.client.HTTPSConnection('api.hostex.io', timeout=10)) as conn:
+                if target is None:
+                    conn.request('GET', '/v3/' + path, headers=headers)
+                else:
+                    if not self.enabled or type(target) is not int or not 1 <= target <= 10:
+                        raise Hold()
+                    headers['Content-Type'] = 'application/json'
+                    conn.request('PATCH', '/v3/reservations/' + segment(path), headers=headers,
+                                 body=json.dumps({'number_of_guests': target}).encode('ascii'))
+                response = conn.getresponse()
+                if response.status != 200:
+                    raise Hold()
+                body = response.read(1048577)
+                if len(body) > 1048576:
+                    raise Hold()
+                reply = parse_json(body.decode('utf-8'))
+        except (OSError, http.client.HTTPException, ValueError):
+            raise Hold() from None
+        if (not isinstance(reply, dict) or type(reply.get('error_code')) is not int
+                or reply['error_code'] != 200 or (target is None and not isinstance(reply.get('data'), dict))):
+            raise Hold()
+        return reply.get('data')  # A successful basic-info update need not include data.
+
+    def read(self, reservation, stay, property_id):
+        """Return two matching projections, never a raw response or a partial match."""
+        return self._snapshot(reservation, stay, property_id)[0]
+
+    def _snapshot(self, reservation, stay, property_id):
+        path = 'reservations/' + segment(stay) + '/custom_fields'
+        segment(reservation)
+        if type(property_id) is not int or property_id < 1:
+            raise Hold()
+        page = self._request('reservations?' + urlencode({'reservation_code': reservation, 'limit': 100}))
+        rows = page.get('reservations')
+        # The endpoint allows multiple stays per reservation. Never infer
+        # uniqueness from an incomplete page, or use the first stay by default.
+        if (not isinstance(rows, list) or len(rows) >= 100 or page.get('total', len(rows)) != len(rows)
+                or not all(isinstance(row, dict) for row in rows)):
+            raise Hold()
+        found = [row for row in rows if row.get('reservation_code') == reservation and row.get('stay_code') == stay]
+        if len(found) != 1 or found[0].get('property_id') != property_id:
+            raise Hold()
+        order = found[0]
+        identity = {k: order.get(k) for k in BINDING if k not in FIELDS}
+
+        def project(data):
+            fields = data.get('custom_fields')
+            if not isinstance(fields, dict):
+                raise Hold()
+            return {**identity, **{k: fields.get(k) for k in FIELDS}}
+
+        first, second = project(order), project(self._request(path))
+        if first != second or not consistent(identity, first) or not stay_binding(first, time.time()):
+            raise Hold()
+        # Never persist this response. Compare all unrelated attributes on readback.
+        unchanged = {k: v for k, v in order.items() if k not in ('number_of_guests', 'updated_at')}
+        return (first, second), unchanged
+
+    @staticmethod
+    def _candidate(db, event_id, approved):
+        row = db.execute("""SELECT r.target, r.observed_at, r.binding, counts FROM registration_reviews r
+            JOIN registration_history h USING(property_id,stay,reservation,binding)
+            JOIN registration USING(property_id,stay)
+            LEFT JOIN headcount_writes w ON w.event_id=r.event_id
+            WHERE r.event_id=? AND r.purpose='cnt:' AND h.complete=1 AND w.event_id IS NULL""",
+                         (event_id,)).fetchone()
+        if (not row or not row[2] or row[2] != stay_binding(approved, time.time())
+                or row[3] != approved.get('registration_progress') or row[3] != f'{row[0]}/{row[0]}'
+                or not 1 <= row[0] <= 10 or row[0] == approved['number_of_guests']
+                or approved.get('registration_status') != 'complete' or approved.get('registration_remaining') != '0'):
+            raise Hold()
+        return row[0], row[1]
+
+    def update(self, event_id, approved, *, human_authorized=False, confirm_guest=None, site_resynced=None):
+        """One independently approved edit. A review task is NOT authority to write."""
+        if (not self.enabled or human_authorized is not True or type(event_id) is not int
+                or not isinstance(approved, dict) or not callable(confirm_guest) or not callable(site_resynced)
+                or not all(isinstance(approved.get(k), str) and approved[k].strip()
+                           for k in ('guest_name', 'channel_type', 'channel_id', 'conversation_id'))
+                or approved['channel_type'] not in self.channels):
+            raise Hold()
+        approved = dict(approved)
+        with closing(self.queue.connect()) as db:
+            target, observed = self._candidate(db, event_id, approved)
+        thread = self._request('conversations/' + segment(approved['conversation_id']))
+        proof = confirm_guest(deepcopy(thread), dict(approved))
+        reply = confirmation(thread, approved, proof, observed, target)
+        stay = approved['stay_code']
+        key = approved['reservation_code'], stay, approved['property_id']
+        (current, _), original = self._snapshot(*key)
+        if current != approved:
+            raise Hold()
+        # Commit a single-use reservation BEFORE I/O. A crash, timeout or
+        # contradictory readback cannot authorize replay, even after restart.
+        with closing(self.queue.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            if (self._candidate(db, event_id, approved) != (target, observed)
+                    or time.time() - proof['timestamp'] > 900
+                    or not db.execute("INSERT OR IGNORE INTO headcount_writes VALUES (?,?,'pending')",
+                                      (event_id, reply)).rowcount):
+                raise Hold()
+        self._request(stay, target=target)
+        (after, _), readback = self._snapshot(*key)
+        if after != dict(approved, number_of_guests=target) or original != readback:
+            raise Hold()
+        state = 'verified' if site_resynced(event_id, after) is True else 'awaiting_site_sync'
+        with closing(self.queue.connect()) as db, db:
+            db.execute('UPDATE headcount_writes SET state=? WHERE event_id=?', (state, event_id))
+        return state
+
+
+def message_time(message):
+    try:
+        sent = datetime.fromisoformat(message['created_at'].replace('Z', '+00:00'))
+        if sent.tzinfo is None:
+            raise Hold()
+        return int(sent.timestamp())
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+        raise Hold() from None
+
+
+def confirmation(thread, approved, proof, observed, target):
+    """Check the trusted responder's decision against the actual question and latest reply."""
+    if (not isinstance(proof, dict) or any(proof.get(k) is not True for k in
+            ('explicit', 'includes_children', 'latest', 'question_verified', 'final_verified'))
+            or any(proof.get(k) != approved[k] for k in ('property_id', 'conversation_id', 'reservation_code', 'stay_code'))
+            or type(proof.get('number_of_guests')) is not int or proof['number_of_guests'] != target
+            or proof.get('sender') != 'guest' or thread.get('id') != approved['conversation_id']
+            or thread.get('channel_type') != approved['channel_type'] or not isinstance(thread.get('guest'), dict)
+            or thread['guest'].get('name') != approved['guest_name']):
+        raise Hold()
+    activities = thread.get('activities')
+    messages = thread.get('messages')
+    if (not isinstance(activities, list) or not isinstance(messages, list) or len(messages) < 2
+            or not all(isinstance(item, dict) for item in activities + messages)):
+        raise Hold()
+    bookings = [a for a in activities if a.get('activity_type') == 'reservation']
+    if (len(bookings) != 1 or not isinstance(bookings[0].get('property'), dict)
+            or bookings[0]['property'].get('id') != approved['property_id']
+            or any(bookings[0].get(k) != approved[k] for k in ('reservation_code', 'check_in_date', 'check_out_date'))):
+        raise Hold()
+    question, reply = sorted(messages, key=message_time)[-2:]
+    asked, sent = message_time(question), message_time(reply)
+    if (not int(observed) <= asked < sent <= time.time() or time.time() - sent > 900
+            or proof.get('timestamp') != sent or proof.get('question_at') != asked
+            or reply.get('sender_role') != 'guest' or question.get('sender_role') != 'host'
+            or question.get('id') != proof.get('question_id') or reply.get('id') != proof.get('message_id')):
+        raise Hold()
+    for m in (question, reply):
+        if (not isinstance(m.get('id'), str) or not m['id'] or m.get('display_type') != 'Text'
+                or not isinstance(m.get('content'), str) or not m['content'].strip()
+                or sum(item.get('id') == m['id'] for item in messages) != 1):
+            raise Hold()
+    return hashlib.sha256(json.dumps([thread['id'], reply['id']]).encode()).hexdigest()

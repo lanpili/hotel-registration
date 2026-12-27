@@ -119,9 +119,9 @@ if ($action === 'upsert') {
     if ($arrival >= $departure || !is_int($count) || $count < 1 || $count > 10000) {
         invitation_fail(400, 'invalid_stay');
     }
-    if ($row && $count < invitation_progress((int)$row['id'])) invitation_fail(409, 'below_registered_count');
     $expires = invitation_checkout($departure);
-    if ($expires <= time()) invitation_fail(400, 'stay_expired');
+    if ($row && empty($row['party_mode']) && $expires>time() && $count < invitation_occupied((int)$row['id'])) invitation_fail(409, 'below_registered_count');
+    if (!$row && $expires <= time()) invitation_fail(400, 'stay_expired');
     $stay = compact('arrival','departure','count','expires');
     if (!$row) {
         $token = strtr(base64_encode(random_bytes(12)), '+/', '-_');

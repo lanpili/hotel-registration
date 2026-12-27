@@ -32,6 +32,7 @@ class Retirement(unittest.TestCase):
         db = sqlite3.connect(self.site / 'private/hotel.sqlite')
         self.addCleanup(db.close)
         db.executescript("""
+            DROP TABLE party_files; DROP TABLE party_history; DROP TABLE party_forms; DROP INDEX guests_name_booking; DROP INDEX bookings_hotel_period; ALTER TABLE invitations DROP COLUMN party_mode;
             UPDATE app_meta SET value='4' WHERE key='schema_version';
             DROP TABLE IF EXISTS integration_outbox;
             CREATE TABLE integration_outbox(payload TEXT);

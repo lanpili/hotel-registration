@@ -11,6 +11,33 @@
 .guest-state.complete { background: #e5f2e9; color: var(--green); }
 .guest-overview { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: center; justify-content: space-between; margin: 22px 0 12px; color: var(--green); }
 #uploadTotal { font-size: 13px; line-height: 1.5; }
+.party-hero { padding: 8px 0 16px; max-width: 54rem; }
+.party-hero p, #draftBox.party-privacy p { margin: 0; }
+#draftBox.party-privacy { color: #344d6a; background: #ebf3ff; border-color: #d0e3fb; font-size: 14px; }
+.party-form .guest-card summary { font-size: 16px; min-height: 46px; }
+.party-form .guest-state { margin-inline-start: 6px; }
+.party-form .shared-copy, .party-form .guest-documents { margin-block: 14px; }
+.party-form .saved-files { color: var(--green); font-weight: 600; }
+.party-form #duplicateWarning { background: #fff5e4; border-color: #f2d7a9; color: #774304; line-height: 1.5; }
+.party-form .submit-bar {
+    position: sticky; bottom: 0; z-index: 2;
+    display: grid; grid-template-columns: 1fr auto auto; gap: 10px;
+    padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
+    background: #f5f5f7; border-top: 1px solid var(--line);
+}
+.party-form .submit-bar button { min-width: 0; min-height: 48px; height: 100%; font-size: 15px; }
+.party-form #draftStatus { color: var(--muted); font-size: 14px; font-weight: 550; }
+.party-form :is(input, select, textarea, summary, .file-preview, .shared-copy button) { scroll-margin-bottom: 110px; }
+.party-form .file-preview button { min-height: 44px; }
+@media (max-width: 700px) {
+    .party-form .submit-bar { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px 8px; }
+    .party-form .submit-bar button { padding: 8px; }
+    .party-form #draftStatus { grid-column: 1 / -1; font-size: 13px; text-align: center; }
+    .party-form #draftStatus:empty { display: none; }
+    #registration.party-form .guest-card { padding-block: 8px; margin-bottom: 10px; }
+    .party-form .guest-card summary { font-size: 14px; }
+    .party-form .shared-copy button { width: 100%; }
+}
 #uploadTotal.over, .reselect, .guest-error { color: #9a3928; font-weight: 600; }
 #registration [aria-invalid="true"] { border-color: #9a3928; }
 .guest-error { margin: 2px 0; font-size: 13px; }
@@ -19,3 +46,7 @@
     #registration .grid { grid-template-columns: minmax(0,1fr); }
     #registration .file-previews { grid-template-columns: repeat(auto-fill, minmax(min(145px, 100%), 1fr)); }
 }
+.party-picker{display:flex;align-items:center;justify-content:center;min-height:46px;background:#e5f1ff;color:#164777;border-radius:12px;cursor:pointer;font-weight:600}
+.party-picker+input[type=file]{position:absolute;width:1px;height:1px;padding:0;clip-path:inset(50%)}
+.field:focus-within .party-picker{outline:2px solid currentColor}
+.party-form .file-preview{min-width:0;overflow-wrap:anywhere}

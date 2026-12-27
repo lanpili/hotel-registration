@@ -29,10 +29,36 @@ function invitation_resolve(string $token, ?int $now=null): ?array {
     return $row['expires_at']>$now?$row:null;
 }
 
-function invitation_progress(int $id): int {
-    $result = invitation_query('SELECT coalesce(sum(guest_count),0) FROM bookings
-        WHERE invitation_id=:id AND deleted_at IS NULL', compact('id'));
+// Capacity and evidence are distinct: a missing document does not free an occupied legacy slot.
+function invitation_occupied(int $id): int {
+    $result=invitation_query('SELECT COALESCE(SUM(guest_count),0) FROM bookings
+        WHERE invitation_id=:id AND deleted_at IS NULL',compact('id'));
     return (int)$result->fetchArray(SQLITE3_NUM)[0];
+}
+function invitation_progress(int $id): int {
+    global $db,$isDemo;
+    if(!empty($isDemo))return invitation_occupied($id);
+    // Historical partial entries stay on file, but only complete guest rows count as verified progress.
+    $result=invitation_query("SELECT g.id,g.passport_mode,h.folder_key,f.stored_name,f.size
+        FROM bookings b JOIN guests g ON g.booking_id=b.id JOIN hotels h ON h.id=b.hotel_id
+        JOIN invitations i ON i.id=b.invitation_id AND i.hotel_id=b.hotel_id
+        LEFT JOIN files f ON f.guest_id=g.id AND g.passport_mode='copy'
+        WHERE b.invitation_id=:id AND b.deleted_at IS NULL AND trim(g.name)<>'' AND trim(g.nationality)<>''
+        AND trim(g.address)<>'' AND trim(g.contact)<>'' AND trim(g.previous_place)<>'' AND trim(g.next_place)<>''
+        AND g.sex IN ('male','female','other') AND typeof(g.age)='integer' AND g.age BETWEEN 0 AND 120
+        AND (g.passport_mode='domestic' OR (g.passport_mode='copy' AND g.nationality<>'Japan'))",compact('id'));
+    $complete=[];
+    while($guest=$result->fetchArray(SQLITE3_ASSOC)){
+        if($guest['passport_mode']==='copy'){
+            $name=$guest['stored_name'];
+            if(!$name||basename($name)!==$name||$guest['size']<1)continue;
+            $folder=preg_replace('/[^\p{L}\p{N}_-]/u','-',(string)$guest['folder_key']);
+            $path=__DIR__.'/private/files/'.$folder.'/'.$name;
+            if(!is_file($path)||is_link($path)||filesize($path)!==$guest['size'])continue;
+        }
+        $complete[$guest['id']]=true;
+    }
+    return count($complete);
 }
 // Connection-local triggers never enter archives. Coalesce changes in the same
 // transaction as the booking; the worker alone decides whether to write back.

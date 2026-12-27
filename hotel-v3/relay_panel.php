@@ -79,6 +79,10 @@ JA,<<<'EN'
    Under the shared send lock recheck thread, booking, progress, human replies and ledger. Record pending before sending. Read back the same thread. Only one matching new outbound message with a new ID and exact text permits verified and closing the send task. Hold timeouts and uncertain results; never blindly resend. No unauthorized sends or changes to bookings, rates, dates, party size or locks.
 10. Acceptance: default to test_no_send (no live sends). Simulate 0/3 → 1/3 → 3/3 → 0/3 → 3/3, failed verification, duplicates, outbound echoes, a broken thread alongside demo.42 and outage recovery. Only with separate explicit permission, send to the designated owner-only test booking, verify and revoke temporary access. Report TXT receipt, API checks, AI wake, reply decision, actual send, readback, deduplication and untested steps separately. Job success is not proof of sending.
 EN);
+    $steps.="\n".desk_text(
+        '11. 代表者登记优先规则：草稿不通知。正式完成 n/n 后另查 number_of_guests。不一致时先向代表者确认一次含儿童和婴儿的总人数，不要直接发送完成回复。保留全部已交资料，不按较少人数删减。只有本人明确确认与已交人数一致、再核对同一住宿和会话、另获授权并确认渠道仅改 Hostex 内部人数时才允许修改；禁止改动 OTA、价格或日期。写后回读并核对登记同步，不明转人工，不自动重试。',
+        '11. 代表者登録の優先ルール：下書きには通知しない。提出完了 n/n と number_of_guests が異なる場合は完了通知の前に乳幼児を含む人数を一度だけ確認。提出済みの登録は減らさない。本人の明示的な回答が提出人数と一致し、滞在と会話を再確認し、個別の許可があり Hostex 内の人数だけを変更できる場合に限り更新する。OTA・金額・日程は変更不可。再取得と登録側の同期を確認。不明時は再試行せず担当者へ。',
+        '11. Priority for representative forms: never notify on drafts. Compare final n/n with number_of_guests. If different, ask once about all guests including infants before acknowledging completion. Preserve submitted people even when actual attendance is lower. Only update the Hostex-only count with separate authorization, matching explicit guest confirmation, fresh stay and thread checks and verified channel support. Never change OTA terms, rates or dates. Read back and verify site resync; escalate uncertainty without automatic retry.');
     return $intro."\n".$config."\n".relay_warning()."\n\n".$steps."\n\n".<<<'SCHEMA'
 TXT → JSON: {"v":1,"floor":int,"high":int,"events":[...]}
 events[]:

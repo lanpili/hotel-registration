@@ -1,5 +1,6 @@
 """Receive hotel relay notifications into a private, durable local inbox."""
 import argparse
+import hashlib
 import http.client
 import json
 import os
@@ -9,6 +10,7 @@ import stat
 import sys
 import time
 from contextlib import closing
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -57,6 +59,29 @@ def consistent(event, row):
             and row.get('registration_remaining') == str(total - n))
 
 
+# A full projection is private and obtained directly from Hostex, never from TXT.
+# Retain a fingerprint, not the guest name, conversation or bearer link.
+BINDING = ('reservation_code', 'stay_code', 'property_id', 'status', 'check_in_date',
+           'check_out_date', 'number_of_guests', 'registration_link', 'conversation_id',
+           'guest_name', 'channel_type', 'channel_id')
+JST = timezone(timedelta(hours=9))
+
+
+def stay_binding(row, now):
+    try:
+        start, end = (date.fromisoformat(row[k]) for k in ('check_in_date', 'check_out_date'))
+    except (KeyError, TypeError, ValueError):
+        return None
+    link = row.get('registration_link')
+    if (start >= end or row['check_in_date'] != start.isoformat() or row['check_out_date'] != end.isoformat()
+            or now >= datetime(end.year, end.month, end.day, 11, tzinfo=JST).timestamp()
+            or row.get('status') != 'accepted' or type(row.get('number_of_guests')) is not int
+            or not 1 <= row['number_of_guests'] <= 10000 or not isinstance(link, str)
+            or not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::443)?/(?:[A-Za-z0-9._~%-]+/)*\?r=[A-Za-z0-9_-]{16}', link)):
+        return None
+    return hashlib.sha256(json.dumps([row.get(k) for k in BINDING]).encode()).hexdigest()
+
+
 class Queue:
     def __init__(self, home):
         self.path = home / 'queue.sqlite3'
@@ -69,6 +94,16 @@ class Queue:
         db.execute('CREATE TABLE IF NOT EXISTS progress(singleton INTEGER PRIMARY KEY, high INTEGER)')
         db.execute('CREATE TABLE IF NOT EXISTS registration('
                    'property_id INTEGER, stay TEXT, counts TEXT, PRIMARY KEY(property_id, stay))')
+        # Keep v1 registration baselines and all existing tombstones intact.
+        db.execute('CREATE TABLE IF NOT EXISTS registration_history('
+                   'property_id INTEGER, stay TEXT, reservation TEXT, binding TEXT, peak INTEGER, '
+                   'complete INTEGER, PRIMARY KEY(property_id,stay))')
+        db.execute('CREATE TABLE IF NOT EXISTS registration_reviews('
+                   'event_id INTEGER PRIMARY KEY, property_id INTEGER, stay TEXT, reservation TEXT, '
+                   'purpose TEXT, target INTEGER, observed_at REAL, binding TEXT, '
+                   'UNIQUE(property_id,stay,reservation,purpose))')
+        db.execute('CREATE TABLE IF NOT EXISTS headcount_writes('
+                   'event_id INTEGER PRIMARY KEY, reply TEXT UNIQUE, state TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS recheck(id INTEGER PRIMARY KEY, due REAL)')
         return db
 
@@ -103,7 +138,7 @@ class Queue:
             return [json.loads(row[0]) for row in db.execute(
                 'SELECT payload FROM queue WHERE payload IS NOT NULL ORDER BY rowid')]
 
-    def compare_registration(self, event_id, verified, review, *, now=None):
+    def compare_registration(self, event_id, verified, review, *, now=None, confirm_total=None):
         """Single consumer: compare a fresh verified Hostex projection, never send."""
         with closing(self.connect()) as db, db:
             if type(event_id) is not int:
@@ -113,23 +148,60 @@ class Queue:
                 raise ValueError()
             event = json.loads(row[0])
             validate(event)
-            if event['type'] != 'reservation_updated' or not consistent(event, verified):
+            now = time.time() if now is None else now
+            if event['type'] != 'reservation_updated':
+                return False
+            paired = isinstance(verified, tuple) and len(verified) == 2
+            if paired:
+                verified, other = verified
+                if other is verified or other != verified or not consistent(event, other):
+                    return False
+            if not consistent(event, verified):
                 return False
             key = verified['property_id'], event['stay_code']
+            reservation = event['reservation_code']
             counts = verified['registration_progress']
-            previous = db.execute('SELECT counts FROM registration WHERE property_id=? AND stay=?',
-                                  key).fetchone()
-            delta = int(counts.split('/')[0]) - int(previous[0].split('/')[0]) if previous else None
-            if delta is not None and delta < 0:
-                return False  # Possible stale read or correction: never lower the watermark.
-            if delta == 0:
-                now = time.time() if now is None else now
+            n = int(counts.split('/')[0])
+            binding = stay_binding(verified, now)
+            if (paired or any(k in verified for k in BINDING[3:])) and not binding:
+                return False
+            previous = db.execute('SELECT counts, peak, reservation, binding FROM registration '
+                                  'LEFT JOIN registration_history USING(property_id,stay) '
+                                  'WHERE property_id=? AND stay=?', key).fetchone()
+            before = int(previous[0].split('/')[0]) if previous else None
+            peak = max(before or 0, previous[1] or 0) if previous else 0
+            if previous and (previous[2] not in (None, reservation) or (previous[3] and not binding)):
+                return False
+            if before is not None and n < before:
+                if not paired or binding != previous[3]:
+                    return False  # A single, stale or mismatched read cannot undo completion.
+            elif n == before:
                 db.execute('INSERT OR IGNORE INTO recheck VALUES (?,?)', (event_id, now + 60))
                 if now < db.execute('SELECT due FROM recheck WHERE id=?', (event_id,)).fetchone()[0]:
                     return False
-            elif previous:
-                if review(event_id, *key, previous[0], counts) is not True:
+            elif previous and n > peak:
+                if previous[3] and previous[3] != binding:
                     return False
+                purpose = 'progress:' + str(n)
+                ordered = verified.get('number_of_guests')
+                if ordered and verified['registration_status'] == 'complete' and ordered != n:
+                    # n/n is the submitted total, not an order amendment. Create
+                    # a single question for the authorized AI, never a send.
+                    purpose = 'cnt:'
+                    if not paired or not confirm_total or not previous[3]:
+                        return False
+                    if db.execute('SELECT 1 FROM registration_reviews WHERE property_id=? AND stay=? '
+                                  'AND reservation=? AND purpose=?', (*key, reservation, purpose)).fetchone():
+                        return False  # A different later submission needs human review.
+                    if confirm_total(event_id, key[0], reservation, key[1], ordered, n) is not True:
+                        return False
+                elif review(event_id, *key, previous[0], counts) is not True:
+                    return False
+                db.execute('INSERT INTO registration_reviews VALUES (?,?,?,?,?,?,?,?)',
+                           (event_id, *key, reservation, purpose, n, now, binding))
+            complete = verified['registration_status'] == 'complete' and (before is None or n >= before)
+            db.execute('INSERT OR REPLACE INTO registration_history VALUES (?,?,?,?,?,?)',
+                       (*key, reservation, binding, max(peak, n), int(complete)))
             db.execute('INSERT OR REPLACE INTO registration VALUES (?,?,?)', (*key, counts))
             db.execute('DELETE FROM recheck WHERE id=?', (event_id,))
             db.execute('UPDATE queue SET payload=NULL WHERE id=?', (event_id,))

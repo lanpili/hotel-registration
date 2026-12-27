@@ -39,7 +39,7 @@ class Desk(unittest.TestCase):
                         "parse_str('"+q+"',$_GET);$_POST=json_decode('"+json.dumps(post or {})+"',true);require 'admin.php';")
 
     def test_schema(self):
-        self.assertEqual(self.db.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone(), ('5',))
+        self.assertEqual(self.db.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone(), ('6',))
         self.assertIn('submission_hash', [c[1] for c in self.db.execute('pragma table_info(bookings)')])
         self.assertEqual(self.db.execute('select count(*) from admin_audit').fetchone(), (0,))
 
@@ -86,6 +86,7 @@ class Desk(unittest.TestCase):
             insert into invitations(id,hotel_id,source,order_id,token,arrival,departure,guest_count,expires_at)
             values(1,1,'demo','ORDER<&','SecretToken00001','2025-01-09','2025-01-11',2,2000000000),
                   (2,2,'demo','OTHER','SecretToken00002','2025-01-09','2025-01-11',2,2000000000);
+            update guests set sex='other',age=20,passport_mode='domestic',previous_place='A',next_place='B';
             update bookings set invitation_id=1 where id in (1,2);
         """)
 

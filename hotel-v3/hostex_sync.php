@@ -142,16 +142,20 @@ function hx_invite(int $hotel, string $stay, array $order): ?string {
             $count = $order['number_of_guests']??null;
             $expires = invitation_checkout($departure);
             if ($arrival >= $departure || !is_int($count) || $count<1 || $count>10000) throw new RuntimeException();
-            if ($expires<=time()) {
+            if (!$old && $expires<=time()) {
                 $db->exec('COMMIT');
                 return null;
             }
-            if ($old && ($old['status']!=='active' || $count<invitation_progress($old['id']))) throw new RuntimeException();
+            // The booking can shrink below registrations already on file. Commit
+            // the new limit and invalidate stale forms before attempting writeback.
+            if ($old && $old['status']!=='active') throw new RuntimeException();
             $values = compact('arrival','departure','count','expires');
             if (!$old) {
                 $token = strtr(base64_encode(random_bytes(12)),'+/','-_');
-                query("INSERT INTO invitations(hotel_id,source,order_id,token,arrival,departure,guest_count,expires_at)
-                    VALUES(:hotel,'hostex',:stay,:token,:arrival,:departure,:count,:expires)",$key+$values+compact('token'));
+                $mode = (int)($count<=10);
+                query("INSERT INTO invitations(hotel_id,source,order_id,token,arrival,departure,guest_count,expires_at,party_mode)
+                    VALUES(:hotel,'hostex',:stay,:token,:arrival,:departure,:count,:expires,:mode)",
+                    $key+$values+compact('token','mode'));
             } elseif ([$old['arrival'],$old['departure'],$old['guest_count']]!==[$arrival,$departure,$count]) {
                 query('UPDATE invitations SET arrival=:arrival,departure=:departure,guest_count=:count,
                     expires_at=:expires,revision=revision+1 WHERE id=:id',$values+['id'=>$old['id']]);
@@ -185,10 +189,13 @@ function hx_progress_enabled(array $config): bool {
 
 function hx_progress_fields(int $id, int $count): ?array {
     $n = invitation_progress($id);
-    if ($n>$count) return null;
+    $count = party_progress_total($id,$count);
+    // A legacy overage is a review case, not a completed party. Keep both
+    // numbers visible; never publish negative places or discard a registrant.
+    if ($n>$count && rows('SELECT party_mode FROM invitations WHERE id=:id',compact('id'))[0]['party_mode']) return null;
     $complete=$n===$count;
     return ['registration_status'=>$n===0?'pending':($complete?'complete':'partial'),
-        'registration_progress'=>"$n/$count", 'registration_remaining'=>$complete?'0':(string)($count-$n)];
+        'registration_progress'=>"$n/$count", 'registration_remaining'=>(string)max(0,$count-$n)];
 }
 
 function hx_needs_progress(array $config, array $order, array $old, int $previous): bool {
@@ -248,20 +255,25 @@ function hx_sync_job(array $job, array $config): void {
     if (!$hotel) return;
     $token = hx_invite($hotel,$stay,$order);
     if (!$token) return;
-    if ($order['status']==='accepted') {
+    $retire = $order['status']==='cancelled' || invitation_checkout($order['check_out_date'])<=time();
+    if (!$retire) {
         $expires = invitation_checkout($order['check_out_date']);
         hx_exec('INSERT OR REPLACE INTO managed VALUES(:stay,:reservation,:hotel,:expires)',
             compact('stay','reservation','hotel','expires'));
+    } else {
+        hx_exec('DELETE FROM managed WHERE stay=:stay AND reservation=:reservation AND hotel=:hotel',
+            compact('stay','reservation','hotel'));
     }
     $path = 'reservations/'.rawurlencode($stay).'/custom_fields';
     $link = $config['base_url'].'?r='.$token;
     // PATCH emits reservation_updated. The list endpoint can lag the field endpoint.
     $data = hx_api('GET',$path);
     $current = hx_field($data);
-    $cancel = $order['status']==='cancelled';
-    if ($cancel && $current!==$link) return;
-    $target = ['registration_link'=>$cancel ? null : $link];
-    if (!$cancel && hx_progress_enabled($config)) {
+    // Cancellation and early checkout both invalidate the local link first.
+    // Never clear an unrelated link, even if the list view still shows ours.
+    if ($retire && $current!==$link) return;
+    $target = ['registration_link'=>$retire ? null : $link];
+    if (!$retire && hx_progress_enabled($config)) {
         $id = rows("SELECT id FROM invitations WHERE hotel_id=:hotel AND source='hostex' AND order_id=:stay",
             compact('hotel','stay'))[0]['id'];
         $target += hx_progress_fields($id,$order['number_of_guests']) ?? throw new RuntimeException();
@@ -337,7 +349,9 @@ function hx_run(int $limit, bool $scan=false, bool $manual=false, bool $urgentOn
             hx_exec("UPDATE jobs SET attempts=0,due=:now,state='pending' WHERE state='failed'",['now'=>time()]);
             hx_exec('UPDATE scan SET due=0');
         }
-        if (hx_progress_enabled($config)) hx_drain_dirty();
+        // Reissued links use the same durable marker. Progress and tag writes
+        // remain separately gated inside hx_sync_job.
+        hx_drain_dirty();
         $deadline = time()+20;
         if ($scan) {
             // Process events first, but reserve capacity for scheduled work.
@@ -371,10 +385,13 @@ function hx_enqueue_orders(array $orders, array $config, bool $near=false): void
         $matches = $old && ($order['custom_fields']['registration_link']??null)===$config['base_url'].'?r='.$old['token'];
         if ($status==='cancelled') {
             if ((!$previous && !$old) || ($old && $old['status']==='cancelled' && !$matches)) continue;
-        } elseif (($order['check_out_date']??'')<date('Y-m-d') ||
-            ($matches && $old['status']==='active' && $old['arrival']===($order['check_in_date']??null)
+        } elseif (invitation_checkout($order['check_out_date']??'')<=time()) {
+            // A shortened stay can move behind the scan date. Reconcile existing
+            // bindings, but never create an invitation for historical stays.
+            if (!$previous && (!$old || ($old['expires_at']<=time() && !$matches))) continue;
+        } elseif ($matches && $old['status']==='active' && $old['arrival']===($order['check_in_date']??null)
             && $old['departure']===$order['check_out_date'] && $old['guest_count']===($order['number_of_guests']??null)
-            && !hx_needs_progress($config,$order,$old,$previous))) {
+            && !hx_needs_progress($config,$order,$old,$previous)) {
             continue;
         }
         // Never reset an outstanding retry's backoff or exhausted attempt budget.

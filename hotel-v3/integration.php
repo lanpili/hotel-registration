@@ -53,12 +53,11 @@ function integration_target(string $url): array {
 }
 function integration_invitation(array $b,bool $detail=false):?array {
     if(empty($b['invitation_id']))return null;
-    $row=rows("SELECT i.id,i.source,i.order_id,i.status,i.expires_at,i.arrival,i.departure,i.guest_count,
-        (SELECT COALESCE(SUM(x.guest_count),0) FROM bookings x WHERE x.invitation_id=i.id AND x.hotel_id=i.hotel_id AND x.deleted_at IS NULL) AS registered
-        FROM invitations i WHERE i.id=:id AND i.hotel_id=:hotel",['id'=>(int)$b['invitation_id'],'hotel'=>(int)$b['hotel_id']])[0]??null;
+    $row=rows("SELECT i.* FROM invitations i WHERE i.id=:id AND i.hotel_id=:hotel",['id'=>(int)$b['invitation_id'],'hotel'=>(int)$b['hotel_id']])[0]??null;
     if(!$row)throw new RuntimeException('Invalid registration association');
-    $info=['id'=>(int)$row['id'],'registered'=>(int)$row['registered'],'expected'=>(int)$row['guest_count'],
+    $info=['id'=>(int)$row['id'],'registered'=>invitation_progress((int)$row['id']),'expected'=>!empty($row['party_mode'])?party_progress_total((int)$row['id'],(int)$row['guest_count']):(int)$row['guest_count'],
         'dates_changed'=>substr($b['arrival'],0,10)!==$row['arrival']||substr($b['departure'],0,10)!==$row['departure']];
+    if(!empty($row['party_mode']))$info['party_mode']=1;
     if($detail){
         if($row['status']==='active' && min($row['expires_at'],(int)strtotime($row['departure'].' 11:00:00 Asia/Tokyo'))<=time())$row['status']='expired';
         $info+=['source'=>$row['source'],'order_id'=>$row['order_id'],'status'=>$row['status']];
@@ -69,6 +68,7 @@ function integration_invitation(array $b,bool $detail=false):?array {
 function integration_emit(string $type,int $id,?array $unused=null):?string {
     $b=rows('SELECT * FROM bookings WHERE id=:id',compact('id'))[0];
     [$b['arrival'],$b['departure']]=roster_period($b);
+    if(!defined('GUEST_ENTRY')&&!empty($b['invitation_id']))party_admin_changed($b);
     $last=rows('SELECT * FROM integration_changes WHERE booking_id=:id ORDER BY revision DESC LIMIT 1',compact('id'))[0]??null;
     $rev=($last['revision']??0)+1;
     $loc=['hotel_id'=>$b['hotel_id'],'check_in'=>substr($b['arrival'],0,10),'check_out'=>substr($b['departure'],0,10)];

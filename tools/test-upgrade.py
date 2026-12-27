@@ -24,7 +24,8 @@ BASES = [('3.1.0','57e6c06e519f4530d94fc3c7a61571ffd040d4ae','2'),
          ('4.0.2','e78d3169bcf0afd298367d9eef9cc0ea174cd324','5'),
          ('4.0.3','f229416b5f97f7392975a9e485aaef643e1850ed','5'),
          ('4.1.0','3925ea8ba194aa48233b98bf77ba805f6ee2435e','5'),
-         ('4.1.1','6fc508efe6cdf6b8c0c7073ad9a662c5a245d26c','5')]
+         ('4.1.1','6fc508efe6cdf6b8c0c7073ad9a662c5a245d26c','5'),
+         ('4.1.2','1530faf94ee7df1fbe3939e56ec43a185a569a5a','5')]
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1]).resolve()
 feed = json.loads((OUT / 'latest.json').read_text())
@@ -93,8 +94,9 @@ def upgrade(tmp, old, base, schema):
                      (hashlib.sha256(b'x'*42).hexdigest(),))
         if schema in ('4','5'):
             conn.execute("""INSERT INTO invitations(hotel_id,source,order_id,token,arrival,departure,guest_count,expires_at)
-                            VALUES(1,'demo','Example','DemoInviteToken1','2027-01-02','2027-01-03',2,strftime('%s','now')+86400)""")
+                            VALUES(1,'demo','Example','DemoInviteToken1','2099-01-02','2099-01-03',2,strftime('%s','now')+86400)""")
             conn.execute('UPDATE bookings SET invitation_id=1 WHERE id=1')
+            conn.execute("UPDATE guests SET sex='other',age=20,passport_mode='domestic',previous_place='A',next_place='B' WHERE booking_id=1")
         if schema=='3':
             conn.execute("""INSERT INTO admin_audit(occurred_at,admin_id,operator,action,hotel_id,outcome)
                             VALUES('2025-01-01',1,'Operator','monthly_xlsx',1,'ok')""")
@@ -123,7 +125,7 @@ def upgrade(tmp, old, base, schema):
     with sqlite3.connect(db) as conn:
         assert conn.execute('PRAGMA integrity_check').fetchone()==('ok',)
         assert not conn.execute('PRAGMA foreign_key_check').fetchall()
-        assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==('5',)
+        assert conn.execute("select value from app_meta where key='schema_version'").fetchone()==('6',)
         assert conn.execute('select reference,submission_hash,invitation_id from bookings').fetchone()==('Example',None,1 if schema in ('4','5') else None)
         assert conn.execute('select name,address,contact from guests').fetchall()==[('Demo','Sample','Example')]
         assert conn.execute('select count(*) from integration_changes').fetchone()==(1,)
@@ -131,8 +133,7 @@ def upgrade(tmp, old, base, schema):
         assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='integration_outbox'").fetchone(), 'obsolete notification queue remains'
     conn.close()
     if schema in ('4','5'):
-        if schema=='5': assert set(snapshots.glob('*.sqlite'))==prior_snapshots
-        else: assert len(set(snapshots.glob('schema-4-*.sqlite'))-prior_snapshots)==1
+        assert len(set(snapshots.glob(f'schema-{schema}-*.sqlite'))-prior_snapshots)==1
         assert php("require_once 'invitations.php';echo invitation_resolve('DemoInviteToken1')['order_id'],':',invitation_progress(1);")=='Example:1'
     else:
         assert len(list(snapshots.glob(f'schema-{schema}-*.sqlite')))==1
@@ -162,7 +163,7 @@ def upgrade(tmp, old, base, schema):
         assert audits==([('Operator',1)] if schema=='3' else [])
         assert conn.execute("SELECT value FROM settings WHERE key='auto_backup_schedule'").fetchone()==('monthly',)
     conn.close()
-    print(f'{old} → {version}: {len(allowed)} OTA payloads, schema {schema} → 5, records, settings, marker, retired imports and reports, {len(views)} admin routes OK')
+    print(f'{old} → {version}: {len(allowed)} OTA payloads, schema {schema} → 6, records, settings, marker, retired imports and reports, {len(views)} admin routes OK')
 
 for old, base, schema in BASES:
     with tempfile.TemporaryDirectory() as tmp:

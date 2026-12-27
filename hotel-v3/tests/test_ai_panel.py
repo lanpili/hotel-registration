@@ -25,6 +25,8 @@ class Panel(unittest.TestCase):
             for word in (label,warning,'2023-','id="ai-url"','id="ai-copy"'):
                 self.assertIn(word,page)
             brief=html.unescape(page.split('id="ai-brief"',1)[1].split('>',1)[1].split('</textarea>',1)[0])
+            self.assertIn('number_of_guests',brief)
+            self.assertIn({'zh':'代表者','ja':'代表者','en':'representative'}[lang],brief)
             for word in [warning,'Hostex API','100','7','{{cf.registration_link}}','message_created','reservation_updated','429','503','registration_status','registration_progress','registration_remaining','15','floor','high','timestamp','304','conversation_id','message_id','stay_code','reservation_code','property_id','partial','{"url":"https://site.invalid/hotel/'+marker+'"}']:
                 self.assertIn(word,brief)
             checks={'zh':('立即唤醒','自动回复','单个会话','每 10 分钟','禁止真实发送','回复判断'),

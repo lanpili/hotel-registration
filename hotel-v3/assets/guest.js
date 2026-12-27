@@ -1,5 +1,8 @@
 const cards=[], saveFiles=document.getElementById('saveFiles');
 const invitationScope=form.dataset.scope;
+const partyVersion=form.elements.party_version;
+const saveParty=document.getElementById('saveParty');
+const currentLanguage=form.elements.lang.value;
 const draftStatus=document.getElementById('draftStatus'),draftKey=invitationScope||'hotel-registration:'+form.elements.hotel.value,draftTtl=24*60*60*1000;
 const tokenFields=['reference','form_issued_at','form_signature'];
 const checkButton=document.getElementById('checkReceipt');
@@ -39,6 +42,12 @@ async function readDraft(){const db=await openDraftDb();return new Promise((reso
 const tabId=form.elements.reference.value;
 let revision=null, sequence=0;
 const channel=!invitationScope&&typeof BroadcastChannel==='function' ? new BroadcastChannel(draftKey) : null;
+// Only revision signals cross tabs. The server checks the version on every write,
+// including other devices and browsers where local coordination is unavailable.
+let partyChannel=null;
+if(partyVersion&&typeof BroadcastChannel==='function'){
+    try{partyChannel=new BroadcastChannel(invitationScope+':party');}catch{/* Storage may be blocked. */}
+}
 async function writeDraft(value,force=false){
     if(receiptOnly){
         if(!value)sessionStorage.removeItem(receiptKey);
@@ -74,9 +83,17 @@ function uploadSummary(){
     return {groups,files,bytes,over:files.length>uploadLimits.count||bytes>uploadLimits.total};
 }
 function invalidField(input){
-    return input.validationMessage || (input.required && !input.value.trim() ? copy.required : '');
+    // Native messages follow the device language, not the selected form language.
+    if(input.required&&!input.value.trim()&&!input.validity.badInput)return copy.required;
+    if(!input.validity.valid){
+        if(!partyVersion)return input.validationMessage;
+        if(input.type==='number')return copy.ageRange;
+        if(input.type==='datetime-local')return copy.dateInput;
+        return copy.required;
+    }
+    return '';
 }
-function guestIssue({card,fields,uploads,expected}){
+function guestIssue({card,fields,uploads,expected,savedFiles}){
     for(const input of Object.values(fields)){
         const message=invalidField(input);
         if(message)return {input,message};
@@ -86,10 +103,15 @@ function guestIssue({card,fields,uploads,expected}){
     const input=card.querySelector('input[type=file]');
     if(!uploads.ready())return {input,message:copy.pending};
     if(expected)return {input,message:copy.reselect.replace('{count}',expected)};
-    if(!uploads.files().length)return {input,message:copy.passport};
+    if(!savedFiles&&!uploads.files().length)return {input,message:copy.passport};
     return null;
 }
+function duplicateNames(){
+    const names=cards.map(({fields})=>fields.name.value.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()).filter(Boolean);
+    return names.length!==new Set(names).size;
+}
 function updateFiles(){
+    if(partyVersion)document.getElementById('duplicateWarning').hidden=!duplicateNames();
     let done=0, count=0;
     for(const entry of cards){
         if(entry.card.hidden)continue;
@@ -108,12 +130,19 @@ function updateFiles(){
     const size=n=>n<1048576?`${Math.ceil(n/1024)} KB`:`${(n/1048576).toFixed(2)} MB`;
     total.textContent=copy.total+' · '+copy.summary.replace('{count}',files.length).replace('{size}',size(bytes))
         .replace('{maxCount}',uploadLimits.count).replace('{maxSize}',size(uploadLimits.total))+(over?' '+copy.limit:'');
+    const saved=cards.reduce((n,entry)=>n+entry.savedFiles,0);
+    if(saved)total.textContent=copy.partyFiles.replace('{count}',saved)+' · '+total.textContent;
     total.classList.toggle('over',over);
 }
 function saveSoon(){saveDraft().catch(error=>{draftStatus.textContent=draftFailure(error);});}
 function scheduleDraftSave(){
     if(restoringDraft||draftDisabled)return;
     dirty=true;
+    if(partyVersion){
+        draftStatus.textContent=copy.partyDirty;
+        updateFiles();
+        return;
+    }
     const firstEdit=pending && !pending.changed;
     if(pending)pending.changed=true;
     updateFiles();
@@ -124,7 +153,7 @@ function scheduleDraftSave(){
     else draftTimer=setTimeout(saveSoon,350);
 }
 async function saveDraft(){
-    if(restoringDraft||draftDisabled||!dirty)return;
+    if(partyVersion||restoringDraft||draftDisabled||!dirty)return;
     const generation=epoch;
     const active=cards.filter(entry=>!entry.card.hidden);
     const value={
@@ -177,14 +206,37 @@ async function restoreDraft(){
     }catch(error){draftStatus.textContent=copy.draftError;}
     finally{restoringDraft=false;}
 }
-function makeCard(index){
+function makeCard(index,saved={}){
     const card=template.content.firstElementChild.cloneNode(true), fields={};
+    const savedFiles=Number(saved.saved_files)||0;
+    if(partyVersion&&index&&matchMedia('(max-width: 700px)').matches)card.open=false;
     const docs=card.querySelector('.guest-documents'),file=docs.querySelector('input');
     const nationalityPicker=card.querySelector('.nationality-picker');
     card.querySelector('.guest-title').textContent=index ? copy.companion+' '+index : copy.representative;
     for(const input of card.querySelectorAll('[name]')){
         const key=input.name;fields[key]=input;input.name=`guests[${index}][${key}]`;
         if(key==='age'){input.min='0';input.max='120';}
+        if(partyVersion)input.value=saved[key]??'';
+    }
+    if(partyVersion&&(savedFiles||saved.passport_hint))fields.name.readOnly=true;
+    if(partyVersion&&saved.passport_hint){
+        const label=document.createElement('label');
+        label.className='field full';
+        label.textContent=copy.passportCorrection.replace('{hint}',saved.passport_hint);
+        const input=document.createElement('input');
+        input.name=`guests[${index}][passport]`;
+        input.maxLength=60;
+        input.autocomplete='off';
+        input.spellcheck=false;
+        fields.passport=input;
+        label.append(input);
+        card.querySelector('.grid').append(label);
+    }
+    if(savedFiles){
+        const hint=docs.querySelector('.saved-files');
+        hint.textContent=copy.partyFiles.replace('{count}',savedFiles);
+        hint.hidden=false;
+        docs.querySelector('label span').textContent=copy.partyAppend;
     }
     function syncNationalityPicker(){
         const value=fields.nationality.value.trim().toLocaleLowerCase();
@@ -211,31 +263,69 @@ function makeCard(index){
     });
     function sync(show){
         card.hidden=!show;
+        if(savedFiles)fields.passport_mode.value='copy';
         const passport=fields.passport_mode.value==='copy';
         docs.hidden=!passport;
         card.querySelector('.copy-note').hidden=index===0;
-        for(const [key,input] of Object.entries(fields)){
-            input.disabled=!show;
-        }
+        for(const input of Object.values(fields))input.disabled=!show;
+        if(savedFiles)fields.passport_mode.disabled=true;
         syncNationalityPicker();
     }
-    fields.passport_mode.addEventListener('change',()=>sync(!card.hidden));
+    fields.passport_mode.addEventListener('change',()=>{
+        if(partyVersion&&fields.passport_mode.value!=='copy'&&(!uploads.ready()||uploads.files().length)){
+            if(!confirm(copy.partyDiscardFiles)||!uploads.clear())fields.passport_mode.value='copy';
+        }
+        sync(!card.hidden);
+    });
     guestList.append(card);
-    return {card,fields,uploads,sync,index,expected:0};
+    return {card,fields,uploads,sync,index,savedFiles,expected:0};
 }
 function syncGuests(){
     const count=Number(form.elements.guest_count.value)||1;
+    if(partyVersion&&count<cards.length){
+        // Only remove trailing rows; indices are also the document owners.
+        const removed=cards.slice(count);
+        const locked=removed.some(entry=>entry.savedFiles);
+        const filled=removed.some(({fields,uploads})=>Object.values(fields).some(input=>input.value.trim())||
+            !uploads.ready()||uploads.files().length);
+        if(locked||filled&&!confirm(copy.partyShrink.replace('{count}',count))){
+            form.elements.guest_count.value=cards.length;
+            if(locked)showError(copy.partyMinimum);
+            return;
+        }
+        for(const entry of cards.splice(count)){
+            entry.uploads.destroy();
+            entry.card.remove();
+        }
+    }
     while(cards.length<count)cards.push(makeCard(cards.length));
     cards.forEach((entry,index)=>entry.sync(index<count));
     updateFiles();
 }
 form.elements.guest_count.addEventListener('change',syncGuests);
+if(partyVersion){
+    // Keep the server draft only in editable fields, never in browser storage.
+    const node=document.getElementById('partyGuests');
+    const guests=JSON.parse(node.textContent);
+    node.remove();
+    for(let i=0;i<Number(form.elements.guest_count.value);i++)cards.push(makeCard(i,guests[i]));
+    for(const option of form.elements.guest_count.options){
+        option.disabled=cards.slice(Number(option.value)).some(entry=>entry.savedFiles);
+        if(option.disabled)document.getElementById('minimumCount').hidden=false;
+    }
+}
 syncGuests();
-saveFiles.addEventListener('change',()=>{dirty=true;clearTimeout(draftTimer);saveSoon();});
+saveFiles?.addEventListener('change',()=>{dirty=true;clearTimeout(draftTimer);saveSoon();});
 form.addEventListener('input',scheduleDraftSave);
 form.addEventListener('change',scheduleDraftSave);
 window.addEventListener('hotel-uploads-updated',scheduleDraftSave);
-window.addEventListener('pagehide',()=>{if(restoringDraft||draftDisabled)return;clearTimeout(draftTimer);saveDraft().catch(()=>{});});
+window.addEventListener('pagehide',event=>{
+    // A back/forward snapshot must not reveal an old draft after another device submits.
+    if(partyVersion){if(event.persisted)clearPartyForm();return;}
+    if(restoringDraft||draftDisabled)return;
+    clearTimeout(draftTimer);
+    saveDraft().catch(()=>{});
+});
 const clearButton=document.getElementById('clearDraft');
 function resetDraft(){
     ++epoch;
@@ -260,8 +350,52 @@ channel?.addEventListener('message',event=>{
     draftStatus.textContent=copy.draftCleared;
     if(restart)location.reload();
 });
-window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
-clearButton.addEventListener('click',async()=>{
+function staleParty(fromServer=false){
+    // A 409 may mean another device has already finalized this registration.
+    if(fromServer)clearPartyForm();
+    else{
+        draftDisabled=true;
+        busy(true);
+        draftStatus.textContent=copy.partyStale;
+    }
+    showError(copy.partyStale);
+    const reload=document.createElement('button');
+    reload.type='button';
+    reload.id='reloadParty';
+    reload.textContent=copy.partyReload;
+    reload.addEventListener('click',()=>location.reload());
+    feedback.append(' ',reload);
+}
+partyChannel?.addEventListener('message',({data})=>{
+    if(data==='locked'){
+        clearPartyForm();
+        location.reload();
+    }else if(Number.isInteger(data)&&data>Number(partyVersion.value))staleParty();
+});
+function clearPartyForm(){
+    partyChannel?.close();
+    draftDisabled=true;
+    dirty=false;
+    for(const entry of cards)entry.uploads.destroy();
+    cards.length=0;
+    for(const field of form.querySelectorAll('input,select,textarea')){
+        field.value='';
+        if('defaultValue' in field)field.defaultValue='';
+    }
+    guestList.replaceChildren();
+    form.replaceChildren();
+    form.remove();
+    template.remove();
+    document.getElementById('draftBox')?.remove();
+    feedback.textContent='';
+    feedback.hidden=true;
+}
+window.addEventListener('pageshow',event=>{
+    if(!event.persisted)return;
+    if(partyVersion)clearPartyForm();
+    location.reload();
+});
+clearButton?.addEventListener('click',async()=>{
     const restart=!!pending;
     if(!confirm(restart?copy.pendingClear:copy.confirmClearDraft))return;
     resetDraft();
@@ -277,6 +411,7 @@ function showError(message){
 function busy(value){
     form.inert=value;
     submitButton.disabled=value;
+    if(partyVersion){saveParty.disabled=value;return;}
     checkButton.disabled=value;
     saveFiles.disabled=value||receiptOnly;
 }
@@ -326,7 +461,7 @@ for(const link of document.querySelectorAll('.guest-site .languages a')){
     link.addEventListener('click',async event=>{
         if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;
         event.preventDefault();
-        if(submitButton.disabled||restoringDraft)return;
+        if((submitButton.disabled&&!draftDisabled)||restoringDraft)return;
         const code=new URL(link.href).searchParams.get('lang');
         if(!['zh','zh-TW','ko','ja','en'].includes(code))return;
         const remember=()=>{
@@ -335,7 +470,13 @@ for(const link of document.querySelectorAll('.guest-site .languages a')){
             try{document.cookie=`hotel_guest_lang=${code}; Path=${path}; Max-Age=15552000; SameSite=Lax`+
                 (location.protocol==='https:'?'; Secure':'');}catch{/* The link also carries the chosen language. */}
         };
-        if(code===form.elements.lang.value){remember();return;}
+        if(code===currentLanguage){remember();return;}
+        if(partyVersion){
+            const navigate=()=>{remember();location.assign(link.href);};
+            if(!dirty||draftDisabled)return navigate();
+            if(confirm(copy.partySwitch))await sendParty(false,navigate);
+            return;
+        }
         if(cards.some(entry=>!entry.uploads.ready())){showError(copy.pending);return;}
         if((receiptOnly&&dirty || !saveFiles.checked&&uploadSummary().files.length) && !confirm(copy.switchWarning))return;
         busy(true);
@@ -348,9 +489,14 @@ for(const link of document.querySelectorAll('.guest-site .languages a')){
         }catch(error){busy(false);showError(draftFailure(error));}
     });
 }
-checkButton.addEventListener('click',checkReceipt);
-busy(true);
-restoreDraft().finally(()=>busy(false));
+if(partyVersion){
+    restoringDraft=false;
+    saveParty.addEventListener('click',()=>sendParty(false));
+}else{
+    checkButton.addEventListener('click',checkReceipt);
+    busy(true);
+    restoreDraft().finally(()=>busy(false));
+}
 function resetError(){
     form.querySelector('.guest-error')?.remove();
     form.querySelector('[aria-invalid]')?.removeAttribute('aria-invalid');
@@ -372,6 +518,82 @@ function locate(input,message){
     input.scrollIntoView({block:'center'});
 }
 form.addEventListener('input',resetError);
+function registrationData(){
+    const {groups,files}=uploadSummary();
+    const data=new FormData(form);
+    data.set('upload_count',String(files.length));
+    for(const {index,fields,uploads,savedFiles} of groups){
+        // Disabled mode selectors are omitted by FormData; stored copies stay on their slot.
+        if(savedFiles)data.set(fields.passport_mode.name,'copy');
+        for(const file of uploads.files())data.append(`documents[${index}][]`,file,file.name);
+    }
+    return data;
+}
+async function postParty(data){
+    let started=false;
+    const post=async()=>{
+        started=true;
+        const response=await fetch(form.action,{method:'POST',body:data});
+        return {response,result:await response.json()};
+    };
+    // Never queue a second submission or retry a request with an unknown outcome.
+    try{
+        if(navigator.locks)return await navigator.locks.request(invitationScope,{ifAvailable:true},lock=>lock?post():null);
+    }catch(error){
+        if(started||error.name!=='SecurityError')throw error;
+    }
+    return post();
+}
+async function sendParty(final,afterSave=()=>location.reload()){
+    if(saveParty.disabled||draftDisabled)return;
+    resetError();
+    feedback.hidden=true;
+    if(!final){
+        const {groups,over}=uploadSummary();
+        const pending=groups.find(entry=>!entry.uploads.ready());
+        if(pending)return locate(pending.card.querySelector('input[type=file]'),copy.pending);
+        if(over)return locate(groups[groups.length-1].card.querySelector('input[type=file]'),copy.limit);
+    }
+    const data=registrationData();
+    data.set('action',final?'party_submit':'party_save');
+    busy(true);
+    if(final)submitButton.textContent=copy.submitting;
+    else saveParty.textContent=copy.partySaving;
+    try{
+        const outcome=await postParty(data);
+        if(draftDisabled)return;
+        if(!outcome){showError(copy.partyBusy);return;}
+        const {response,result}=outcome;
+        if(response.status===409){staleParty(true);return;}
+        if(response.status===410){clearPartyForm();showError(result.error||copy.partyUnknown);return;}
+        if(response.ok&&result.ok&&final&&result.reference&&result.party?.left===0){
+            partyChannel?.postMessage('locked');
+            clearPartyForm();
+            document.querySelector('.hero').hidden=true;
+            document.getElementById('partyProgress').textContent=copy.partyLocked.replace('{count}',result.party.total);
+            document.getElementById('successReference').textContent=result.reference;
+            document.getElementById('success').hidden=false;
+            window.scrollTo({top:0});
+            return;
+        }
+        if(response.ok&&result.ok&&!final&&result.view){
+            // Render the authoritative draft and fresh signed form, not the local selection.
+            dirty=false;
+            draftDisabled=true;
+            partyChannel?.postMessage(result.version);
+            afterSave();
+            return;
+        }
+        showError(result.error||copy.partyUnknown);
+    }catch{if(!draftDisabled)showError(copy.partyUnknown);}
+    finally{
+        if(!draftDisabled){
+            saveParty.textContent=copy.partySave;
+            submitButton.textContent=copy.partySubmit;
+            busy(false);
+        }
+    }
+}
 form.addEventListener('submit',async event=>{
     event.preventDefault();
     if(submitButton.disabled||draftDisabled)return;
@@ -389,15 +611,16 @@ form.addEventListener('submit',async event=>{
         const issue=guestIssue(entry);
         if(issue)return locate(issue.input,issue.message);
     }
-    const {groups,files:allFiles,over}=uploadSummary();
+    const {groups,over}=uploadSummary();
     if(over)return locate(groups[groups.length-1].card.querySelector('input[type=file]'),copy.limit);
     const names=cards.filter(e=>!e.card.hidden).map(e=>e.fields.name.value.trim()).join(' · ');
-    const review=[copy.review,copy.hotelName,arrival.value.replace('T',' ')+' → '+departure.value.replace('T',' '),
+    const prompt=partyVersion?copy.partyConfirm.replace('{count}',guest_count.value):copy.review;
+    const review=[prompt,copy.hotelName,arrival.value.replace('T',' ')+' → '+departure.value.replace('T',' '),
         copy.guestCount+': '+guest_count.value,names,document.getElementById('uploadTotal').textContent];
+    if(partyVersion&&duplicateNames())review.unshift(copy.partyDuplicate);
     if(!confirm(review.join('\n')))return;
-    const data=new FormData(form);
-    data.set('upload_count',String(allFiles.length));
-    for(const {index,uploads} of groups)for(const file of uploads.files())data.append(`documents[${index}][]`,file,file.name);
+    if(partyVersion)return sendParty(true);
+    const data=registrationData();
     busy(true);
     clearButton.disabled=true;
     button.textContent=copy.submitting;

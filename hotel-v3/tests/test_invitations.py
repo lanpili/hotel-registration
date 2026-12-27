@@ -42,13 +42,16 @@ class Invitations(unittest.TestCase):
         INSERT INTO app_meta VALUES('schema_version','1');
         CREATE TABLE settings(key TEXT,value TEXT);
         INSERT INTO settings VALUES('integration_api','1');
-        CREATE TABLE hotels(id INTEGER PRIMARY KEY,active INTEGER);
-        INSERT INTO hotels VALUES(1,1),(2,1);
+        CREATE TABLE hotels(id INTEGER PRIMARY KEY,active INTEGER,folder_key TEXT);
+        CREATE TABLE guests(id INTEGER PRIMARY KEY,booking_id INTEGER,name TEXT,nationality TEXT,address TEXT,contact TEXT,sex TEXT,age INTEGER,passport_mode TEXT,previous_place TEXT,next_place TEXT);
+        CREATE TABLE files(guest_id INTEGER,stored_name TEXT,size INTEGER);
+        INSERT INTO hotels(id,active) VALUES(1,1),(2,1);
         CREATE TABLE bookings(id INTEGER PRIMARY KEY,hotel_id INTEGER,reference TEXT,arrival TEXT,departure TEXT,
           actual_arrival TEXT,actual_departure TEXT,guest_count INTEGER,deleted_at TEXT);
         INSERT INTO bookings VALUES(1,1,'abc','2030-01-01T15:00','2030-01-03T11:00','2030-01-02T15:00','',3,NULL);
         """)
         self.migrate(target)
+        self.db.executescript("INSERT INTO guests(booking_id,name,nationality,address,contact,sex,age,passport_mode,previous_place,next_place) VALUES(1,'Demo','Japan','Address','Phone','other',20,'domestic','A','B');INSERT INTO guests(booking_id,name,nationality,address,contact,sex,age,passport_mode,previous_place,next_place) VALUES(1,'Demo','Japan','Address','Phone','other',20,'domestic','A','B');INSERT INTO guests(booking_id,name,nationality,address,contact,sex,age,passport_mode,previous_place,next_place) VALUES(1,'Demo','Japan','Address','Phone','other',20,'domestic','A','B');")
 
     def test_upgrade(self):
         self.fixture(3)
@@ -57,7 +60,7 @@ class Invitations(unittest.TestCase):
                          ('2030-01-02','2030-01-03','2030-01-01'))
         self.assertIsNone(self.db.execute("SELECT 1 FROM sqlite_master WHERE name='integration_outbox'").fetchone())
         self.assertIsNone(self.db.execute('SELECT invitation_id FROM bookings').fetchone()[0])
-        self.assertEqual(self.php("require 'version.php'; echo APP_VERSION, ':', APP_SCHEMA_VERSION;"), '4.1.2:5')
+        self.assertEqual(self.php("require 'version.php'; echo APP_VERSION, ':', APP_SCHEMA_VERSION;"), '4.2.0:6')
 
     def test_invalid_legacy_correction(self):
         self.fixture(3)
@@ -70,7 +73,7 @@ class Invitations(unittest.TestCase):
         for src in ROOT.glob('*.php'):
             shutil.copy(src, self.root)
         result = self.php("ini_set('session.save_path',getcwd()); require 'app.php'; echo $db->querySingle(\"SELECT value FROM app_meta WHERE key='schema_version'\"), ':', $db->querySingle('SELECT count(*) FROM invitations');")
-        self.assertEqual(result,'5:0')
+        self.assertEqual(result,'6:0')
         from contextlib import closing
         with closing(sqlite3.connect(self.root / 'private/hotel.sqlite')) as db:
             self.assertIn(('invitation_id','invitations'), [(x[3],x[2]) for x in db.execute('PRAGMA foreign_key_list(bookings)')])
@@ -179,6 +182,14 @@ class Invitations(unittest.TestCase):
         self.assertEqual(cancelled,self.request(dict(self.key,action='cancel')))
         self.assertEqual(resolve(),'none')
         self.request(self.order,409)
+
+    def test_shortened_stay_closes_original_link(self):
+        self.serve()
+        self.request(self.order)
+        changed=self.request(dict(self.order, arrival='2020-01-01',departure='2020-01-03'))
+        self.assertEqual(changed['status'],'expired')
+        self.assertNotIn('url',changed)
+        self.assertEqual(self.request(write=False)['departure'],'2020-01-03')
 
     def test_expiry(self):
         self.serve()

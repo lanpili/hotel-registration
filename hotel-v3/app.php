@@ -142,6 +142,7 @@ function guest_file_path(string $name,int $bookingId): string { $booking=rows('S
 function require_booking_hotel(int $bookingId): array { $hotelId=(int)($_POST['hotel_id']??$_GET['hotel_id']??$_SESSION['admin_hotel_id']??current_hotel()['id']);$booking=rows('SELECT * FROM bookings WHERE id=:id AND hotel_id=:hotel',['id'=>$bookingId,'hotel'=>$hotelId])[0]??null;if(!$booking)throw new RuntimeException(t('输入内容过长或格式错误。'));return $booking; }
 require_once __DIR__.'/roster.php';
 require_once __DIR__.'/desk.php';
+require_once __DIR__.'/party.php';
 if (!isset($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(32));
 require_once __DIR__.'/languages.php';
 $publicForm=in_array($scriptName,['index.php','submit.php','index','submit'],true);

@@ -14,7 +14,9 @@ const BACKUP_MAX_FILES = 50000;
 // Allow for ZIP headers, incompressible data and the optional encrypted envelope.
 const BACKUP_TRANSPORT = 544 * BACKUP_MIB;
 const BACKUP_DOCUMENTS = 'SELECT f.stored_name,f.size,b.hotel_id,h.folder_key FROM files f
-    JOIN guests g ON g.id=f.guest_id JOIN bookings b ON b.id=g.booking_id JOIN hotels h ON h.id=b.hotel_id';
+    JOIN guests g ON g.id=f.guest_id JOIN bookings b ON b.id=g.booking_id JOIN hotels h ON h.id=b.hotel_id
+    UNION ALL SELECT f.stored_name,f.size,i.hotel_id,h.folder_key FROM party_files f
+    JOIN invitations i ON i.id=f.invitation_id JOIN hotels h ON h.id=i.hotel_id';
 
 function backup_text(string $zh,string $ja,string $en): string {
     global $lang;
@@ -55,7 +57,7 @@ function backup_manifest(): string {
 function backup_capacity(): array {
     global $db;
     $bytes=$db->querySingle('PRAGMA page_count')*$db->querySingle('PRAGMA page_size');
-    $docs=$db->querySingle('SELECT COUNT(*) n,COALESCE(SUM(size),0) bytes,MIN(size) smallest,MAX(size) largest FROM files',true);
+    $docs=$db->querySingle('SELECT COUNT(*) n,COALESCE(SUM(size),0) bytes,MIN(size) smallest,MAX(size) largest FROM (SELECT size FROM files UNION ALL SELECT size FROM party_files)',true);
     $total=$bytes+$docs['bytes']+strlen(backup_manifest());
     $free=@disk_free_space(PRIVATE_DIR);
     $needed=$total+$bytes+1024*$docs['n']+16*BACKUP_MIB;
@@ -129,7 +131,7 @@ function backup_locked(): string {
 }
 
 const BACKUP_TABLES = ['settings','admins','hotels','invitations','bookings','guests','files','integration_tokens',
-    'integration_rate','integration_changes'];
+    'integration_rate','integration_changes','party_forms','party_files','party_history'];
 
 function backup_upload(array $upload): string {
     $tmp=$upload['tmp_name']??null;
@@ -231,7 +233,7 @@ function backup_documents(ZipArchive $zip,SQLite3 $check,?array &$created=null):
             finally{fclose($out);}
         }
     }
-    if($count!==$zip->numFiles-2||$count!==$check->querySingle('SELECT count(*) FROM files'))throw backup_invalid();
+    if($count!==$zip->numFiles-2||$count!==$check->querySingle('SELECT (SELECT count(*) FROM files)+(SELECT count(*) FROM party_files)'))throw backup_invalid();
 }
 
 function backup_restore_path(string $path): void { backup_inspect($path,true); }

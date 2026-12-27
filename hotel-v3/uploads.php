@@ -37,15 +37,20 @@ function validated_uploads(int $index=0,bool $checkCount=true): array {
     if($checkCount && isset($_POST['upload_count']) && (!is_string($_POST['upload_count']) || !ctype_digit($_POST['upload_count']) || (int)$_POST['upload_count']!==count($out)))throw new RuntimeException(t('上传失败，请重新选择文件。'));
     return $out;
 }
-// Caller holds a database write transaction; paths are returned for rollback cleanup.
-function store_uploads(array $uploads,int $guestId,array &$saved,?int $hotelId=null): void {
+// The DB transaction owns the newly moved paths until commit. Never reuse an old name.
+function move_registration_file(array $file,int $hotelId,array &$saved): array {
     if(!$hotelId)throw new RuntimeException(t('上传失败，请重新选择文件。'));
     $dir=hotel_file_dir($hotelId);
     if(!is_dir($dir)&&!mkdir($dir,0700,true)&&!is_dir($dir))throw new RuntimeException(t('上传失败，请重新选择文件。'));
+    do{$stored=date('Ymd-His').'-'.bin2hex(random_bytes(16)).'.'.$file['ext'];$target=$dir.'/'.$stored;}while(file_exists($target));
+    if(!move_uploaded_file($file['tmp'],$target))throw new RuntimeException(t('上传失败，请重新选择文件。'));
+    $saved[]=$target;
+    return ['stored'=>$stored,'name'=>$file['name'],'mime'=>$file['mime'],'size'=>$file['size']];
+}
+function store_uploads(array $uploads,int $guestId,array &$saved,?int $hotelId=null): void {
     foreach($uploads as $file){
-        do{$stored=date('Ymd-His').'-'.bin2hex(random_bytes(16)).'.'.$file['ext'];$target=$dir.'/'.$stored;}while(file_exists($target));
-        if(!move_uploaded_file($file['tmp'],$target))throw new RuntimeException(t('上传失败，请重新选择文件。'));
-        $saved[]=$target;
-        query('INSERT INTO files(guest_id,stored_name,original_name,mime,size) VALUES(:guest,:stored,:name,:mime,:size)',['guest'=>$guestId,'stored'=>$stored,'name'=>$file['name'],'mime'=>$file['mime'],'size'=>$file['size']]);
+        $data=move_registration_file($file,(int)$hotelId,$saved);
+        query('INSERT INTO files(guest_id,stored_name,original_name,mime,size) VALUES(:guest,:stored,:name,:mime,:size)',
+            ['guest'=>$guestId]+$data);
     }
 }

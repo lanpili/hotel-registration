@@ -14,6 +14,11 @@ function backup_panel(): void {
     ?>
 <section class="card">
 <h2><?= $tr('备份容量预检','バックアップ容量の確認','Backup capacity') ?></h2>
+<?php $warning=auto_backup_warning();if($warning==='failed'): ?>
+<p class="notice error" role="alert"><?= e(t('自动备份失败，请检查服务器空间和权限。')) ?></p>
+<?php elseif($warning==='overdue'): ?>
+<p class="notice error" role="alert"><?= $tr('本周期尚无成功的自动备份，可能已逾期。请检查定时任务和最近的备份。','今期の自動バックアップが確認できません。期限を過ぎている可能性があります。定期実行の設定と最新のバックアップをご確認ください。','Automatic backup may be overdue. No successful backup was recorded for this period. Check the scheduled task and the latest backup.') ?></p>
+<?php endif; ?>
 <p><?= $tr('解压后总量','展開後','Expanded') ?>: <?= $mb($s['total']) ?> / 512 MiB · SQLite: <?= $mb($s['db']) ?> / 64 MiB</p>
 <p><?= $tr('附件','添付ファイル','Documents') ?>: <?= $s['files'] ?> / <?= BACKUP_MAX_FILES ?> · <?= $tr('每份最多','1件あたり最大','Per file') ?> 10 MiB</p>
 <p><?= $tr('磁盘可用','ディスク空き','Disk free') ?>: <?= $s['free']===false?'—':$mb($s['free']) ?> · <?= $tr('PHP 单次上传预算','PHP の1回の送信上限（目安）','PHP upload budget per request') ?>: <?= $mb($s['upload']) ?></p>

@@ -25,6 +25,7 @@ def downgrade_to_schema_three(db):
     for (name,) in indexes:
         db.execute(f'DROP INDEX "{name}"')
     db.executescript("""
+        DROP TABLE party_files; DROP TABLE party_history; DROP TABLE party_forms; DROP INDEX guests_name_booking; DROP INDEX bookings_hotel_period;
         ALTER TABLE bookings DROP COLUMN invitation_id;
         DROP TABLE invitations;
         UPDATE app_meta SET value='3' WHERE key='schema_version';

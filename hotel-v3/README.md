@@ -1,10 +1,14 @@
 # Hotel Registration 4
 
-Current version: **4.1.2**. The application ID, installation folder and package prefixes retain `v3` for compatibility with installed updaters. Do not move the existing site. Hostex notifications are optional and disabled by default. See INTEGRATION.md before connecting a single consumer. Do not enable a second automatic responder.
+Current version: **4.2.0**. The application ID, installation folder and package prefixes retain `v3` for compatibility with installed updaters. Do not move the existing site. Hostex notifications are optional and disabled by default. See INTEGRATION.md before connecting a single consumer. Do not enable a second automatic responder.
 
 ## 从 3.1.8 / 3.5.0 / 3.5.1 / 3.6.0 / 3.7.0–3.7.4 升级与验收
 
-4.1.2 延续 3.7.4 主数据库结构 5。保留原订单链接与登记关联。旧登记直查和通知领取接口已停用；升级网站不会自动替换外部机器人。请在「系统设置 → 外部系统对接」重新复制接入说明；先停止旧消费者，再启用新版，不能让两套程序同时回复。通知地址可直接读取明文标识，仅将完整说明交给可信 AI。无需登记网站密钥，Hostex 凭据仍须独立安全配置。
+**4.2 代表者登记**：Hostex 同步新建的 1–10 人订单及升级时尚无登记的有效同类订单使用一份团体表。由代表者填写所有住宿者（含儿童、婴儿），可调整申报人数。未完成时即使已经入住也能保存和继续。请私下发送专属链接，持有者均可跨设备访问未锁定资料，无需验证码。已保存证件不回显原件、不可移除，只能追加；有证件的位置不可直接减掉，遇到人员替换请联系管理员。全员提交后锁定，管理员可在登记记录逐笔开放，重新提交后再次锁定。原记录、附件与修订历史随备份保存。
+
+固定链接不读取历史。已有分批记录、超过 10 人的新订单和普通第三方 API 邀请沿用原流程。已取消或已到预订退房日东京时间 11:00 的链接失效；上游改期或取消须先同步到本地。换发链接会立即使旧链接失效，核对 Hostex 同步结果后由管理员私发。升级前请停写并备份程序、数据库和附件；结构 6 不能仅靠覆盖旧程序回滚。
+
+4.2.0 使用主数据库结构 6。保留原订单链接与登记关联。旧登记直查和通知领取接口已停用；升级网站不会自动替换外部机器人。请在「系统设置 → 外部系统对接」重新复制接入说明；先停止旧消费者，再启用新版，不能让两套程序同时回复。通知地址可直接读取明文标识，仅将完整说明交给可信 AI。无需登记网站密钥，Hostex 凭据仍须独立安全配置。
 
 1. 安排维护时段，暂停外部写入及队列任务。确认有数据库快照、附件和升级临时文件所需空间。保留网站目录、完整数据库、`private` 及站外对接密钥的受保护副本。旧版生成 ZIP 成功不等于可恢复：先在隔离副本演练，不要在正式网站试恢复。
 2. 管理后台 → 系统更新（新版在系统设置中） → 检查更新。确认版本、备份和恢复密钥后再安装。旧通用通知不会重发。结构 2、3 或 4 的旧库在首次请求时先保存迁移前 SQLite 快照，再逐步迁移至 5。数据库迁移失败时停止写入并查日志。
@@ -44,7 +48,7 @@ The deployment ZIP has a top-level hotel-v3/ directory. Put that directory at th
 
 ## V3 database upgrades
 
-The application version and V3 database schema version are separate. The current schema is version **5**. It removes the legacy outbound queue and its settings. Version 4 adds optional order invitations and a nullable association for each registration. Version 3 adds a nullable submission fingerprint, an independent administrator activity log and report indexes. Existing registrations are not resubmitted. Release 3.1.0 added opt-in external integration tables through a forward-only, transactional migration. It does not backfill or transmit historical registration events.
+The application version and V3 database schema version are separate. The current schema is version **6**. It adds group drafts, pending documents and history. Schema 5 removes the legacy outbound queue and its settings. Version 4 adds optional order invitations and a nullable association for each registration. Version 3 adds a nullable submission fingerprint, an independent administrator activity log and report indexes. Existing registrations are not resubmitted. Release 3.1.0 added opt-in external integration tables through a forward-only, transactional migration. It does not backfill or transmit historical registration events.
 
 For a future V3 schema change, increase APP_SCHEMA_VERSION and add every sequential, forward-only step to schema_migrations.php. Each step runs in a transaction. Before applying a step, V3 saves a private SQLite snapshot. Restoring an older V3-format backup applies the same registered V3 migration steps to a temporary copy before restore. Do not use this mechanism to import another application's data.
 

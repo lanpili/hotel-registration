@@ -104,7 +104,7 @@ class InviteBackup(unittest.TestCase):
         archive = self.make()
         self.assertNotEqual(archive, 'blocked')
         with zipfile.ZipFile(archive) as z:
-            self.assertEqual(json.loads(z.read('manifest.json'))['schema_version'], 5)
+            self.assertEqual(json.loads(z.read('manifest.json'))['schema_version'], 6)
         self.db.executescript("UPDATE settings SET value='Changed';")
         self.assertEqual(self.restore(archive), 'ok')
         self.assertEqual(self.db.execute('SELECT value FROM settings').fetchone(), ('Original',))

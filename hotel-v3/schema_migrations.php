@@ -65,10 +65,36 @@ CREATE INDEX bookings_deleted_hotel_arrival ON bookings(deleted_at,hotel_id,arri
                 DELETE FROM settings WHERE key IN ('integration_webhook','integration_webhook_url',
                     'integration_retention','integration_secret');");
         },
-        // Example for a future release:
-        // 2 => static function (SQLite3 $db): void {
-        //     $db->exec("ALTER TABLE bookings ADD COLUMN source TEXT NOT NULL DEFAULT ''");
-        // },
+        6 => static function (SQLite3 $db): void {
+            // Existing submissions stay in split mode. Never consolidate historical guests by name.
+            $db->exec("ALTER TABLE invitations ADD COLUMN party_mode INTEGER NOT NULL DEFAULT 0 CHECK(party_mode IN (0,1));
+                UPDATE invitations SET party_mode=1,revision=revision+1
+                WHERE source='hostex' AND status='active' AND guest_count<=10
+                  AND NOT EXISTS(SELECT 1 FROM bookings b WHERE b.invitation_id=invitations.id);
+                CREATE TABLE party_forms (
+                    invitation_id INTEGER PRIMARY KEY REFERENCES invitations(id),
+                    booking_id INTEGER UNIQUE REFERENCES bookings(id) ON DELETE CASCADE,
+                    reference TEXT NOT NULL UNIQUE, version INTEGER NOT NULL DEFAULT 0,
+                    locked INTEGER NOT NULL DEFAULT 0 CHECK(locked IN (0,1)),
+                    submitted_total INTEGER NOT NULL DEFAULT 0, draft TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL, CHECK(locked=0 OR booking_id IS NOT NULL)
+                );
+                CREATE TABLE party_files (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    invitation_id INTEGER NOT NULL REFERENCES party_forms(invitation_id) ON DELETE CASCADE,
+                    slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 9), stored_name TEXT NOT NULL UNIQUE,
+                    original_name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL
+                );
+                CREATE INDEX party_by_slot ON party_files(invitation_id,slot);
+                CREATE TABLE party_history (
+                    invitation_id INTEGER NOT NULL REFERENCES party_forms(invitation_id) ON DELETE CASCADE,
+                    version INTEGER NOT NULL, action TEXT NOT NULL, created_at TEXT NOT NULL,
+                    request_id TEXT, fingerprint TEXT, snapshot TEXT NOT NULL,
+                    PRIMARY KEY(invitation_id,version)
+                );
+                CREATE INDEX bookings_hotel_period ON bookings(hotel_id,deleted_at,arrival,departure);
+                CREATE INDEX guests_name_booking ON guests(lower(trim(name)),booking_id);");
+        },
     ];
 }
 

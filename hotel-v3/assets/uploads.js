@@ -9,14 +9,23 @@ window.createHotelUploads = (input, previews, status, button = null) => {
     }
     function onHide(event) { if (!event.persisted) releaseUrls(); }
 
+    function clearSelection() {
+        releaseUrls();
+        items.length = 0;
+        input.value = '';
+        previews.replaceChildren();
+    }
     const controls = {
         destroy: () => {
             disposed = true;
             window.removeEventListener('pagehide', onHide);
-            releaseUrls();
-            items.length = 0;
-            input.value = '';
-            previews.replaceChildren();
+            clearSelection();
+        },
+        clear: () => {
+            if (processing || disposed) return false;
+            clearSelection();
+            render();
+            return true;
         },
         ready: () => !processing && !items.some(item => item.error),
         files: () => items.filter(item => !item.error).map(item => item.file),

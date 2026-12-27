@@ -8,7 +8,7 @@ header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 function party_result(?array $invitation): array {
     if(!$invitation)return [];
-    $total=(int)$invitation['guest_count'];
+    $total=empty($invitation['party_mode'])?(int)$invitation['guest_count']:party_progress_total((int)$invitation['id'],(int)$invitation['guest_count']);
     $done=invitation_progress((int)$invitation['id']);
     return ['party'=>['done'=>$done,'total'=>$total,'left'=>max(0,$total-$done)]];
 }
@@ -38,6 +38,12 @@ try {
         if($existing)$result['reference']=$existing['reference'];
         echo json_encode($result+party_result($invitation));exit;
     }
+    if(!empty($invitation['party_mode'])&&!$isDemo){
+        $failureCode='party_write';
+        $response=party_write($invitation,$requestKey,$saved,$transaction);
+        echo json_encode($response,JSON_INVALID_UTF8_SUBSTITUTE);exit;
+    }
+    if(isset($_POST['party_version'])||in_array($_POST['action']??null,['party_save','party_submit'],true))party_conflict();
     $failureCode='form_validation';
     [$arrival,$departure]=dates($_POST);
     $guestCount=guest_count($_POST);
@@ -95,7 +101,7 @@ try {
     // Check capacity only for new submissions, under the same lock as INSERT.
     if($invitation){
         $failureCode='invitation_capacity';
-        if(invitation_progress($invitationId)+$guestCount>(int)$fresh['guest_count']){
+        if(invitation_occupied($invitationId)+$guestCount>(int)$fresh['guest_count']){
             http_response_code(409);
             throw new RuntimeException(t('页面已失效，请刷新后重试。'));
         }
@@ -103,7 +109,7 @@ try {
     }
     $submittedAt=new DateTimeImmutable('now');
     $reference=($isDemo?'DEMO-':'').next_booking_reference($submittedAt->format('Ymd'));
-    query('INSERT INTO bookings(reference,arrival,departure,remarks,created_at,guest_count,request_key,hotel_id,submission_hash,invitation_id) VALUES(:reference,:arrival,:departure,:remarks,:created,:count,:key,:hotel,:hash,:invitation)', ['invitation'=>$invitationId,'hash'=>$submissionHash,'reference'=>$reference,'arrival'=>$arrival,'departure'=>$departure,'remarks'=>$remarks,'created'=>$submittedAt->format('c'),'count'=>$guestCount,'key'=>$requestKey,'hotel'=>(int)$hotel['id']]);
+    query('INSERT INTO bookings(reference,arrival,departure,remarks,created_at,guest_count,request_key,hotel_id,submission_hash,invitation_id,room) VALUES(:reference,:arrival,:departure,:remarks,:created,:count,:key,:hotel,:hash,:invitation,:room)', ['room'=>$isDemo?'':setting('default_room_'.$hotel['id']),'invitation'=>$invitationId,'hash'=>$submissionHash,'reference'=>$reference,'arrival'=>$arrival,'departure'=>$departure,'remarks'=>$remarks,'created'=>$submittedAt->format('c'),'count'=>$guestCount,'key'=>$requestKey,'hotel'=>(int)$hotel['id']]);
     $bookingId=$db->lastInsertRowID();
     foreach($valid as $index=>$guest)store_uploads($uploads[$index],save_roster_guest($bookingId,$guest),$saved,(int)$hotel['id']);
     if(!$isDemo)integration_emit('registration.created',(int)$bookingId);
